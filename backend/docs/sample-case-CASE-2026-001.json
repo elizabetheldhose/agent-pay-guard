@@ -1,0 +1,140 @@
+{
+  "caseId": "CASE-2026-001",
+  "title": "Suspected account takeover with rapid transfers to new payees",
+  "status": "UNDER_INVESTIGATION",
+  "openedAt": "2026-03-14T09:30:00Z",
+  "customer": {
+    "customerRef": "CUST-ALPHA-7741",
+    "name": "Priya Raman",
+    "nationalId": "987-65-4321",
+    "homeCountry": "IN",
+    "usualLoginCity": "Bengaluru",
+    "usualDevice": "Android phone (device DEV-A1)"
+  },
+  "accounts": [
+    {
+      "accountRef": "ACC-SAV-0042",
+      "type": "savings",
+      "balanceBeforeIncident": 184500.00,
+      "balanceAfterIncident": 3120.00,
+      "currency": "INR"
+    }
+  ],
+  "paymentCards": [
+    {
+      "cardRef": "CARD-1",
+      "cardNumber": "4111 1111 1111 1111",
+      "status": "blocked after incident"
+    }
+  ],
+  "events": [
+    {
+      "eventId": "EVT-001",
+      "time": "2026-03-13T21:05:12Z",
+      "type": "LOGIN_SUCCESS",
+      "ip": "198.51.100.23",
+      "city": "Bengaluru",
+      "device": "DEV-A1",
+      "note": "Normal login from the usual device and city."
+    },
+    {
+      "eventId": "EVT-002",
+      "time": "2026-03-14T02:11:09Z",
+      "type": "PASSWORD_RESET_REQUESTED",
+      "ip": "203.0.113.45",
+      "city": "Lagos",
+      "device": "DEV-X9 (unrecognised browser)",
+      "note": "Reset requested from a new country six hours after the last normal login."
+    },
+    {
+      "eventId": "EVT-003",
+      "time": "2026-03-14T02:14:51Z",
+      "type": "SIM_SWAP_DETECTED",
+      "provider": "TelcoOne",
+      "note": "Mobile number moved to a new SIM three minutes after the reset request. One-time passcodes went to the new SIM."
+    },
+    {
+      "eventId": "EVT-004",
+      "time": "2026-03-14T02:19:30Z",
+      "type": "LOGIN_SUCCESS",
+      "ip": "203.0.113.45",
+      "city": "Lagos",
+      "device": "DEV-X9 (unrecognised browser)",
+      "note": "Login succeeded using the new password and a one-time passcode."
+    },
+    {
+      "eventId": "EVT-005",
+      "time": "2026-03-14T02:22:03Z",
+      "type": "PAYEE_ADDED",
+      "payee": "PAYEE-N1",
+      "payeeBank": "Delta Bank",
+      "note": "Three new payees added within four minutes."
+    },
+    {
+      "eventId": "EVT-006",
+      "time": "2026-03-14T02:23:40Z",
+      "type": "PAYEE_ADDED",
+      "payee": "PAYEE-N2",
+      "payeeBank": "Delta Bank",
+      "note": "Second new payee, same bank as the first."
+    },
+    {
+      "eventId": "EVT-007",
+      "time": "2026-03-14T02:26:15Z",
+      "type": "PAYEE_ADDED",
+      "payee": "PAYEE-N3",
+      "payeeBank": "Echo Bank",
+      "note": "Third new payee."
+    }
+  ],
+  "transactions": [
+    {
+      "txnRef": "TXN-A1",
+      "time": "2026-03-14T02:31:00Z",
+      "amount": 60000.00,
+      "currency": "INR",
+      "toPayee": "PAYEE-N1",
+      "riskScore": 0.91,
+      "flag": "HIGH_VALUE_NEW_PAYEE"
+    },
+    {
+      "txnRef": "TXN-A2",
+      "time": "2026-03-14T02:34:20Z",
+      "amount": 55000.00,
+      "currency": "INR",
+      "toPayee": "PAYEE-N2",
+      "riskScore": 0.94,
+      "flag": "HIGH_VALUE_NEW_PAYEE"
+    },
+    {
+      "txnRef": "TXN-A3",
+      "time": "2026-03-14T02:38:45Z",
+      "amount": 50000.00,
+      "currency": "INR",
+      "toPayee": "PAYEE-N3",
+      "riskScore": 0.96,
+      "flag": "VELOCITY_AND_NEW_PAYEE"
+    },
+    {
+      "txnRef": "TXN-A4",
+      "time": "2026-03-14T02:41:10Z",
+      "amount": 15000.00,
+      "currency": "INR",
+      "toPayee": "PAYEE-N1",
+      "riskScore": 0.88,
+      "flag": "REPEAT_TO_NEW_PAYEE"
+    }
+  ],
+  "flaggedEntities": [
+    { "entity": "IP 203.0.113.45", "reason": "Foreign login and password reset; not seen on this account before", "riskScore": 0.95 },
+    { "entity": "Device DEV-X9", "reason": "Unrecognised browser used for the takeover session", "riskScore": 0.93 },
+    { "entity": "PAYEE-N1", "reason": "Received two transfers within ten minutes of being added", "riskScore": 0.92 },
+    { "entity": "PAYEE-N2", "reason": "Added at Delta Bank right after PAYEE-N1", "riskScore": 0.9 },
+    { "entity": "PAYEE-N3", "reason": "Third new payee in the same session", "riskScore": 0.89 }
+  ],
+  "analystNotes": [
+    "Sequence is consistent with account takeover: password reset from a new country, a SIM swap within minutes, then three new payees and four transfers draining about 180,000 INR.",
+    "The customer says she did not request the reset and was in Bengaluru the whole time.",
+    "Escalated to the card team; the card was blocked at 03:05 UTC. Recommend freezing the three payees and filing a report."
+  ]
+}

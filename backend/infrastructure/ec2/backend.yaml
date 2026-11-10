@@ -1,0 +1,304 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Fraud forensic backend on a single EC2 instance behind an HTTPS Application Load Balancer (instance admits only the ALB; admin access via SSM Session Manager)
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: Public subnet for the instance (it gets a public IP for outbound-only access; no inbound except from the ALB)
+  AlbSubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: At least two PUBLIC subnets in different Availability Zones (same VPC) for the load balancer
+  CertificateArn:
+    Type: String
+    Description: ACM certificate ARN (same region) for the API's HTTPS listener
+  InstanceType:
+    Type: String
+    Default: t3.small
+  UploadBucketName:
+    Type: String
+    Default: fraud-forensic-logs-elizabeth
+    Description: Existing S3 bucket that receives evidence uploads
+  OpenSearchIndex:
+    Type: String
+    Default: fraud-forensics-vector-db
+  CorsAllowedOrigins:
+    Type: String
+    Default: http://localhost:3000
+    Description: Comma-separated UI origins allowed to call the API
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Resources:
+  ArtifactBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+
+  ArtifactBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ArtifactBucket
+      PolicyDocument:
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt ArtifactBucket.Arn
+              - !Sub "${ArtifactBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /fraud-forensic/backend
+      RetentionInDays: 90
+
+  AlbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Public HTTPS in; app port out to the backend instance only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          DestinationSecurityGroupId: !Ref InstanceSecurityGroup
+
+  InstanceSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: App port from the ALB only; outbound HTTPS only (AWS APIs, SSM)
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+
+  InstanceIngressFromAlb:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref InstanceSecurityGroup
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8080
+      SourceSecurityGroupId: !Ref AlbSecurityGroup
+
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: fraud-forensic-backend
+          PolicyDocument:
+            Statement:
+              - Sid: PresignUploads
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "arn:aws:s3:::${UploadBucketName}/fraud-logs/*"
+              - Sid: ReadDeployArtifact
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "${ArtifactBucket.Arn}/*"
+              - Sid: SearchEvidence
+                Effect: Allow
+                Action: aoss:APIAccessAll
+                Resource: !Sub "arn:aws:aoss:${AWS::Region}:${AWS::AccountId}:collection/*"
+              - Sid: BedrockNovaChat
+                Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource:
+                  - !Sub "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.amazon.nova-2-lite-v1:0"
+                  - "arn:aws:bedrock:::foundation-model/amazon.nova-2-lite-v1:0"
+                  - "arn:aws:bedrock:*::foundation-model/amazon.nova-2-lite-v1:0"
+              - Sid: ShipLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                  - logs:DescribeLogStreams
+                Resource: !Sub "${LogGroup.Arn}:*"
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref InstanceRole
+
+  BackendInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref InstanceProfile
+      # The subnet does not auto-assign public IPs, so request one here for outbound access
+      NetworkInterfaces:
+        - DeviceIndex: "0"
+          SubnetId: !Ref SubnetId
+          AssociatePublicIpAddress: true
+          GroupSet:
+            - !Ref InstanceSecurityGroup
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 20
+            VolumeType: gp3
+            Encrypted: true
+      Tags:
+        - Key: Name
+          Value: fraud-forensic-backend
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+
+          dnf install -y java-25-amazon-corretto-headless amazon-cloudwatch-agent
+
+          id fraud >/dev/null 2>&1 || useradd --system --home-dir /opt/fraud --shell /sbin/nologin fraud
+          mkdir -p /opt/fraud
+          chown fraud:fraud /opt/fraud
+
+          # update.sh: pull the latest jar from the artifact bucket and restart the service
+          cat > /opt/fraud/update.sh <<'EOS'
+          #!/bin/bash
+          set -euo pipefail
+          aws s3 cp "s3://${ArtifactBucket}/app.jar" /opt/fraud/app.jar.new
+          chown fraud:fraud /opt/fraud/app.jar.new
+          mv /opt/fraud/app.jar.new /opt/fraud/app.jar
+          systemctl restart fraud-backend
+          EOS
+          chmod 750 /opt/fraud/update.sh
+
+          # Bind the app to this instance's private IP only (Spring reads SERVER_ADDRESS)
+          echo "SERVER_ADDRESS=$(hostname -I | awk '{print $1}')" > /etc/fraud-backend.env
+          chmod 644 /etc/fraud-backend.env
+
+          cat > /etc/systemd/system/fraud-backend.service <<'EOS'
+          [Unit]
+          Description=Fraud forensic backend
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          User=fraud
+          WorkingDirectory=/opt/fraud
+          EnvironmentFile=/etc/fraud-backend.env
+          Environment=AWS_REGION=${AWS::Region}
+          Environment=AWS_S3_BUCKET_NAME=${UploadBucketName}
+          Environment=APP_CORS_ALLOWED_ORIGINS=${CorsAllowedOrigins}
+          Environment=AWS_OPENSEARCH_INDEX=${OpenSearchIndex}
+          ExecStart=/usr/bin/java -XX:MaxRAMPercentage=70 -jar /opt/fraud/app.jar
+          Restart=on-failure
+          RestartSec=5
+          NoNewPrivileges=true
+          ProtectSystem=strict
+          ProtectHome=true
+          PrivateTmp=true
+          ReadOnlyPaths=/opt/fraud
+
+          [Install]
+          WantedBy=multi-user.target
+          EOS
+
+          # CloudWatch agent: ship the service journal to the 90-day log group
+          cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<'EOS'
+          {"logs":{"logs_collected":{"journald":{"collect_list":[{"log_group_name":"${LogGroup}","log_stream_name":"{instance_id}","units":["fraud-backend.service"]}]}}}}
+          EOS
+          /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
+
+          systemctl daemon-reload
+          systemctl enable fraud-backend
+          # First boot: the jar is uploaded after the stack exists, so this may be a no-op
+          /opt/fraud/update.sh || true
+
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Type: application
+      Scheme: internet-facing
+      Subnets: !Ref AlbSubnetIds
+      SecurityGroups:
+        - !Ref AlbSecurityGroup
+      LoadBalancerAttributes:
+        - Key: routing.http.drop_invalid_header_fields.enabled
+          Value: "true"
+        # Streaming RAG responses can run longer than the 60s default
+        - Key: idle_timeout.timeout_seconds
+          Value: "120"
+
+  TargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref VpcId
+      Protocol: HTTP
+      Port: 8080
+      TargetType: instance
+      Targets:
+        - Id: !Ref BackendInstance
+      HealthCheckPath: /actuator/health
+      Matcher:
+        HttpCode: "200"
+      HealthCheckIntervalSeconds: 30
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+
+  HttpsListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 443
+      Protocol: HTTPS
+      SslPolicy: ELBSecurityPolicy-TLS13-1-2-2021-06
+      Certificates:
+        - CertificateArn: !Ref CertificateArn
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroup
+
+Outputs:
+  ApiEndpoint:
+    Description: Point a DNS record (matching the ACM certificate) at this name, and use that HTTPS URL as the UI's API base
+    Value: !GetAtt LoadBalancer.DNSName
+  InstanceId:
+    Value: !Ref BackendInstance
+  ArtifactBucketName:
+    Value: !Ref ArtifactBucket
+  InstanceRoleArn:
+    Description: Add this role to the OpenSearch Serverless data access policy (aoss:ReadDocument, aoss:DescribeIndex)
+    Value: !GetAtt InstanceRole.Arn
+  UploadBucketCorsNote:
+    Value: Presigned PUTs come from the browser, so keep the S3 bucket CORS rule allowing the UI origin

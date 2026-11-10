@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fraud Forensic Platform - End-to-End Guide</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm; }
+  body { font-family: "Segoe UI", system-ui, sans-serif; font-size: 11pt; line-height: 1.55; color: #1f2328; }
+  h1 { font-size: 24pt; margin: 0 0 4px; }
+  h2 { font-size: 15pt; margin: 26px 0 8px; border-bottom: 2px solid #3b82d4; padding-bottom: 4px; page-break-after: avoid; }
+  h3 { font-size: 12pt; margin: 16px 0 4px; page-break-after: avoid; }
+  .sub { color: #57606a; margin-bottom: 18px; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0 12px; font-size: 10pt; page-break-inside: avoid; }
+  th, td { border: 1px solid #d0d7de; padding: 5px 8px; text-align: left; vertical-align: top; }
+  th { background: #f0f3f6; }
+  code { background: #f0f3f6; padding: 1px 4px; border-radius: 3px; font-family: Consolas, monospace; font-size: 9.5pt; }
+  .box { background: #f7f8fa; border: 1px solid #e5e7eb; border-left: 4px solid #3b82d4; padding: 8px 12px; margin: 10px 0; page-break-inside: avoid; }
+  .warn { border-left-color: #d4a017; }
+  ol, ul { margin: 4px 0 8px 20px; padding-left: 8px; }
+  li { margin-bottom: 3px; }
+  svg { max-width: 100%; page-break-inside: avoid; }
+  .pb { page-break-before: always; }
+</style>
+</head>
+<body>
+
+<h1>Fraud Forensic Platform</h1>
+<div class="sub">End-to-end guide: what it does, how the pieces fit, and why each AWS step exists</div>
+
+<h2>1. What you are building</h2>
+<p>An investigator uploads fraud evidence (JSON or text logs) for a case. The system sanitises it, makes it searchable, and lets the investigator chat with an AI that answers using only that case's evidence.</p>
+<p>It has three parts:</p>
+<table>
+  <tr><th>Part</th><th>Repo / location</th><th>Job</th></tr>
+  <tr><td>Frontend (UI)</td><td><code>fraud-forensic-ui</code> (Next.js)</td><td>Upload screen and chat screen the investigator uses in the browser.</td></tr>
+  <tr><td>Backend (API)</td><td><code>fraud-forensic-service</code> (Spring Boot, Java 25)</td><td>Hands out upload permissions, searches evidence, and streams AI answers.</td></tr>
+  <tr><td>Ingestion Lambda</td><td><code>infrastructure/lambda/lambda_function.py</code></td><td>Runs automatically after each upload: masks sensitive data, creates embeddings, indexes the document.</td></tr>
+</table>
+
+<h2>2. The big picture</h2>
+<svg viewBox="0 0 760 360" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, sans-serif" font-size="12">
+  <defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#57606a"/></marker></defs>
+  <g fill="#f7f8fa" stroke="#9aa4b0">
+    <rect x="10" y="130" width="110" height="60" rx="4"/>
+    <rect x="170" y="20" width="130" height="50" rx="4"/>
+    <rect x="170" y="130" width="130" height="60" rx="4"/>
+    <rect x="360" y="130" width="130" height="60" rx="4"/>
+    <rect x="560" y="40" width="140" height="50" rx="4"/>
+    <rect x="560" y="130" width="140" height="60" rx="4"/>
+    <rect x="170" y="250" width="130" height="50" rx="4"/>
+    <rect x="360" y="250" width="130" height="50" rx="4"/>
+    <rect x="560" y="250" width="140" height="50" rx="4"/>
+  </g>
+  <g text-anchor="middle" fill="#1f2328">
+    <text x="65" y="156">Browser</text><text x="65" y="173" fill="#57606a">investigator</text>
+    <text x="235" y="42">CloudFront + S3</text><text x="235" y="58" fill="#57606a">serves the UI files</text>
+    <text x="235" y="156">Load Balancer</text><text x="235" y="173" fill="#57606a">api.disputelens.dev</text>
+    <text x="425" y="156">EC2: Spring Boot</text><text x="425" y="173" fill="#57606a">backend API</text>
+    <text x="630" y="62">OpenSearch</text><text x="630" y="78" fill="#57606a">searchable evidence</text>
+    <text x="630" y="156">Bedrock Nova Pro</text><text x="630" y="173" fill="#57606a">AI answers</text>
+    <text x="235" y="272">ACM certificate</text><text x="235" y="288" fill="#57606a">HTTPS identity</text>
+    <text x="425" y="272">S3 evidence bucket</text><text x="425" y="288" fill="#57606a">uploaded files</text>
+    <text x="630" y="272">Lambda</text><text x="630" y="288" fill="#57606a">mask, embed, index</text>
+  </g>
+  <g stroke="#57606a" fill="none" marker-end="url(#a)">
+    <path d="M120,160 L170,160"/>
+    <path d="M300,160 L360,160"/>
+    <path d="M490,145 L525,145 L525,65 L560,65"/>
+    <path d="M490,175 L525,175 L525,160 L560,160" />
+    <path d="M65,130 L65,45 L170,45"/>
+    <path d="M65,190 L65,335 L425,335 L425,300"/>
+    <path d="M490,275 L560,275"/>
+    <path d="M700,275 L722,275 L722,65 L700,65"/>
+    <path d="M235,250 L235,190" stroke-dasharray="3,3"/>
+    <path d="M425,190 L425,250" stroke-dasharray="3,3"/>
+  </g>
+  <g fill="#57606a" font-size="10">
+    <text x="70" y="327">2. browser uploads file directly (presigned URL)</text>
+    <text x="432" y="225">1. signs upload URL</text>
+    <text x="525" y="266" text-anchor="middle">3. triggers</text>
+    <text x="242" y="222">certificate</text>
+    <text x="740" y="170" transform="rotate(-90 740 170)" text-anchor="middle">4. writes document</text>
+  </g>
+</svg>
+
+<h2>3. Flow A: uploading evidence</h2>
+<ol>
+  <li>The investigator picks files and a case ID in the UI.</li>
+  <li>The UI asks the backend: <code>POST /api/v1/uploads/presigned-url</code> with the case ID and file name.</li>
+  <li>The backend does not receive the file. It creates a <b>presigned URL</b>: a temporary (15 minute) permission slip to write exactly one object at <code>fraud-logs/{caseId}/{fileName}</code>.</li>
+  <li>The browser uploads the file <b>straight to S3</b> with an HTTP PUT to that URL. This keeps large files off your server.</li>
+  <li>S3 raises an "object created" event, which starts the <b>Lambda</b>.</li>
+  <li>The Lambda reads the file and <b>masks sensitive data</b>: card numbers become <code>[REDACTED_CREDIT_CARD]</code> and ID numbers like 123-45-6789 become <code>[REDACTED_NATIONAL_ID]</code>.</li>
+  <li>The Lambda calls Bedrock <b>Titan Embeddings v2</b> to turn the masked text into a 1024-number vector. A vector captures the meaning of the text.</li>
+  <li>The Lambda stores <code>{caseId, s3Key, content, log_vector}</code> in the <b>OpenSearch Serverless</b> index <code>fraud-forensics-vector-db</code>. The S3 path is used as the document ID, so re-uploading does not create duplicates.</li>
+</ol>
+
+<h2>4. Flow B: asking a question (RAG)</h2>
+<p>RAG means Retrieval-Augmented Generation: find the relevant evidence first, then give it to the AI so it answers from facts rather than guessing.</p>
+<ol>
+  <li>The investigator types a question for a case. The UI calls <code>POST /api/v1/forensics/chat</code> on the backend.</li>
+  <li><b>Retrieve:</b> the backend queries OpenSearch for documents with that <code>caseId</code>, ranked by how well the content matches the question (up to 20 hits).</li>
+  <li><b>Augment:</b> it builds a system prompt that contains the case ID and the ranked evidence excerpts, with a size limit per excerpt.</li>
+  <li><b>Generate:</b> it calls Bedrock <b>Nova Pro</b> (<code>apac.amazon.nova-pro-v1:0</code>) using ConverseStream.</li>
+  <li>Tokens are sent back to the browser as they are produced (Server-Sent Events), so the answer appears word by word. This is why the load balancer idle timeout is set to 120 seconds.</li>
+</ol>
+<div class="box warn"><b>Worth knowing:</b> the Lambda stores a vector for every document, but the backend currently searches by text matching on the <code>content</code> field, not by vector similarity. It works, but the stored vectors are not yet being used for search. That is an optional future improvement.</div>
+
+<h2 class="pb">5. Why each AWS service is here</h2>
+<table>
+  <tr><th>Service</th><th>Purpose</th><th>Why this choice</th></tr>
+  <tr><td>S3 evidence bucket</td><td>Stores uploaded files</td><td>Cheap, durable, and can trigger the Lambda on upload.</td></tr>
+  <tr><td>Lambda</td><td>Mask, embed, index</td><td>Runs only when a file arrives; no server to manage.</td></tr>
+  <tr><td>Bedrock</td><td>Embeddings (Titan) and chat (Nova Pro)</td><td>Managed AI models; no model hosting.</td></tr>
+  <tr><td>OpenSearch Serverless</td><td>Searchable store of masked evidence</td><td>Fast per-case search and vector storage, with no cluster to run.</td></tr>
+  <tr><td>EC2 instance</td><td>Runs the Spring Boot backend</td><td>Simplest host for a long-running Java service with streaming responses.</td></tr>
+  <tr><td>Application Load Balancer</td><td>Public HTTPS entry point to the backend</td><td>Terminates TLS and health-checks the app, so the EC2 instance itself has no public inbound access.</td></tr>
+  <tr><td>ACM certificate</td><td>The HTTPS certificate for <code>api.disputelens.dev</code></td><td>Free, auto-renewing, and attaches directly to the load balancer.</td></tr>
+  <tr><td>S3 + CloudFront</td><td>Hosts the UI</td><td>The UI is just static files; CloudFront gives HTTPS and global caching.</td></tr>
+  <tr><td>IAM role</td><td>Gives the EC2 backend its permissions</td><td>No access keys in code; the instance receives temporary credentials automatically.</td></tr>
+  <tr><td>SSM Session Manager</td><td>Admin shell access to the EC2 instance</td><td>No SSH port open and no key files.</td></tr>
+  <tr><td>CloudWatch Logs</td><td>Backend logs, 90-day retention</td><td>Central logs without logging into the server.</td></tr>
+  <tr><td>CloudFormation</td><td>Creates all of the above from a file</td><td>Repeatable, reviewable, and deletable as one unit.</td></tr>
+</table>
+
+<h2>6. Security design in plain terms</h2>
+<ul>
+  <li><b>Sensitive data is masked before it is stored or sent to AI</b> (Lambda step).</li>
+  <li><b>No public access to the server.</b> Only the load balancer can reach the backend, and only on port 8080. The backend binds to its private IP, never to all interfaces.</li>
+  <li><b>HTTPS everywhere.</b> TLS 1.2/1.3 on the API; the UI redirects HTTP to HTTPS.</li>
+  <li><b>Least privilege.</b> The backend role can only: write under <code>fraud-logs/</code> in the evidence bucket, read its own deploy bucket, query OpenSearch, invoke Nova Pro, and write logs.</li>
+  <li><b>Private buckets.</b> The UI bucket is readable only by the CloudFront distribution; all buckets block public access and refuse non-HTTPS requests.</li>
+  <li><b>Locked-down CORS.</b> The backend and the evidence bucket accept browser calls only from your UI's address.</li>
+  <li><b>Hardened server.</b> Instance metadata v2 required, encrypted disk, app runs as a non-root user.</li>
+</ul>
+
+<h2 class="pb">7. The setup steps, and why each exists</h2>
+<table>
+  <tr><th>#</th><th>Step</th><th>Why it is needed</th></tr>
+  <tr><td>1</td><td>Check the public subnet has a route to an Internet Gateway</td><td>The load balancer must be reachable from the internet, and the instance needs outbound access to reach AWS services.</td></tr>
+  <tr><td>2</td><td>Create a second public subnet in another Availability Zone</td><td>An internet-facing load balancer requires subnets in at least two zones.</td></tr>
+  <tr><td>3</td><td>Request the ACM certificate and validate it with DNS</td><td>HTTPS needs a certificate. The validation DNS record proves you own <code>api.disputelens.dev</code>. <b>Status must be "Issued" before the backend stack can use it.</b></td></tr>
+  <tr><td>4</td><td>Deploy the UI stack (<code>frontend.yaml</code>)</td><td>Creates the UI bucket and CloudFront. Gives you the UI's web address, which the other steps need.</td></tr>
+  <tr><td>5</td><td>Build the UI with the API address and upload <code>out/</code> to the UI bucket</td><td>The API address is fixed into the files at build time. The upload puts the site live.</td></tr>
+  <tr><td>6</td><td>Add the UI address to the evidence bucket's CORS rule</td><td>The browser uploads directly to S3; without this rule the browser blocks it.</td></tr>
+  <tr><td>7</td><td>Deploy the backend stack (<code>backend.yaml</code>) with the UI address as <code>CorsAllowedOrigins</code></td><td>Creates the EC2 instance, load balancer, security groups, role and logs. CORS tells the backend which website may call it.</td></tr>
+  <tr><td>8</td><td>Build the jar, upload to the artifact bucket, run <code>/opt/fraud/update.sh</code> on the instance</td><td>The instance is created empty; this installs and starts your application.</td></tr>
+  <tr><td>9</td><td>Add the instance role to the OpenSearch data access policy</td><td>OpenSearch Serverless denies everyone not listed in its policy, including your backend.</td></tr>
+  <tr><td>10</td><td>Create a DNS record: <code>api.disputelens.dev</code> pointing at the load balancer</td><td>Makes the friendly name resolve to the load balancer; the certificate only matches that name.</td></tr>
+  <tr><td>11</td><td>Verify: target healthy, <code>/actuator/health</code> returns UP, UI works</td><td>Confirms every link in the chain.</td></tr>
+</table>
+
+<h3>Dependency order</h3>
+<p>Certificate issued &rarr; backend stack. UI stack &rarr; UI address &rarr; backend CORS and evidence bucket CORS. Backend stack &rarr; instance role &rarr; OpenSearch policy. Load balancer address &rarr; DNS record. The UI build needs only the API name, so it can be done early.</p>
+
+<h2>8. Key terms</h2>
+<table>
+  <tr><th>Term</th><th>Meaning</th></tr>
+  <tr><td>CORS</td><td>A browser rule: a web page may call another site only if that site says it allows the page's address.</td></tr>
+  <tr><td>Presigned URL</td><td>A temporary link with built-in permission to upload or download one specific S3 object.</td></tr>
+  <tr><td>Embedding / vector</td><td>A list of numbers representing the meaning of text, used for similarity search.</td></tr>
+  <tr><td>RAG</td><td>Look up relevant data first, then let the AI answer using it.</td></tr>
+  <tr><td>ACM</td><td>AWS Certificate Manager, issues free HTTPS certificates.</td></tr>
+  <tr><td>ALB</td><td>Application Load Balancer, the HTTPS front door that forwards traffic to the backend.</td></tr>
+  <tr><td>OAC</td><td>Origin Access Control, which lets only CloudFront read the private UI bucket.</td></tr>
+  <tr><td>Security group</td><td>A firewall attached to a resource, listing what traffic is allowed.</td></tr>
+  <tr><td>Stack</td><td>The set of AWS resources CloudFormation creates from one template file.</td></tr>
+  <tr><td>Static export</td><td>The UI is built into plain HTML/JS/CSS files, so no server is needed to host it.</td></tr>
+</table>
+
+<h2>9. Things to verify</h2>
+<ul>
+  <li>The ingestion Lambda is not created by these templates. Confirm it is deployed, that the evidence bucket triggers it on <code>fraud-logs/</code> uploads, and that its role can read S3, call Titan embeddings, and write to OpenSearch.</li>
+  <li>Confirm the OpenSearch index mapping has <code>log_vector</code> as a 1024-dimension vector field.</li>
+  <li>The backend installs <code>java-25-amazon-corretto-headless</code> at boot; if the instance does not start the app, check <code>/var/log/cloud-init-output.log</code>.</li>
+  <li>The UI address ends in <code>cloudfront.net</code> unless you add a custom domain (which needs a separate certificate in us-east-1).</li>
+</ul>
+
+</body>
+</html>
