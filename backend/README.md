@@ -67,9 +67,75 @@ Rules, all enforced server-side:
   3. Rotate the session: issue a new token and delete the old session row. Sessions on other devices stay valid.
 - **Cart ownership:** one user cart is shared by all of that user's devices.
 
-**Origin check (CSRF).** `POST`, `PATCH`, `PUT` and `DELETE` under `/api/**` need an `Origin` header from `limely.security.allowed-origins`, which defaults to the CORS origins. Requests without one get `403`. The investigator's `/api/v1/**` is exempt.
+**Origin check (CSRF).** `POST`, `PATCH`, `PUT` and `DELETE` under `/api/**` need an `Origin` header from `limely.security.allowed-origins`, which defaults to the CORS origins. Requests without one get `403`. The investigator's `/api/v1/**` is exempt. So are exactly `POST /api/trust/attempts` and `POST /api/trust/cart-snapshots`. Agents call those two, and they authenticate only by an Ed25519 signature: the handlers never read the session cookie.
+
+## InstantTrust: agent payment authorization
+
+InstantTrust lets an AI shopping agent pay **only** within limits the user approved. In this version nothing is actually paid: an approved attempt just stays `APPROVED`, and its amount is reserved against the week's budget. All money is integer paise, and every decision is made on the server.
+
+**Pieces** (package `trust`, migration `V4__trust_core.sql`):
+
+- **Agent keys.** The user pastes an agent's Ed25519 public key on the Limits page (base64 X.509 SPKI, 44 bytes). The server never sees a private key.
+- **Mandates.** Weekly budget, per-order limit, ask-above amount, allowed categories, trusted sellers, and validity (7 or 30 days).
+  - The server writes the consent text, and the UI shows it verbatim.
+  - The create call must send back the text's SHA-256, or the server returns 409 `consent_changed`.
+  - An agent has at most one live mandate at a time.
+- **Weekly periods.** These are calendar weeks, Monday 00:00 to Sunday 23:59 in Asia/Kolkata. Timestamps are stored in UTC. `mandate_period.spent_paise` is the amount reserved by approved attempts.
+- **Cart snapshots.** These freeze the agent owner's cart at current prices, plus the server-computed bill. Snapshots are immutable (a trigger enforces it) and hashed in the format documented in `SnapshotCanonical`.
+- **The gate** (`AuthorizationGate`). Checks run in this order, and the first failure decides:
+  1. `SIGNATURE`: an ACTIVE key of the mandate's agent signed the request. On failure the gate returns 401 and stores nothing.
+  2. Idempotency: the same key with the same payload returns the stored decision. The same key with a different payload returns 409.
+  3. `STALE_TIMESTAMP` (more than 2 minutes off), then `NONCE_REUSED`.
+  4. `MANDATE`, `SNAPSHOT`, `CATEGORY`, `PRICE_MISMATCH` (amount, prices or fees changed), `PRODUCT_UNAVAILABLE`, `PER_ORDER_LIMIT`, then `WEEKLY_LIMIT`, checked under the lock on the week's period row.
+  5. `NEW_SELLER` or `ASK_ABOVE`: the attempt becomes `NEEDS_USER` and nothing is reserved.
+
+  If every check passes, the attempt is `APPROVED` and the amount is reserved in the same transaction. When the user approves a `NEEDS_USER` attempt, the server re-runs step 4 under the same locks.
+- **Ledger.** One SHA-256 hash chain per user. The hash input format is documented in `LedgerService`, and it includes `userId` and `seq`. Triggers reject `UPDATE`, `DELETE` and `TRUNCATE` on `ledger_entry`. `GET /api/trust/ledger/verify` recomputes the chain and compares the tip with `ledger_head`, which also catches entries removed from the end.
+
+- **Revoking an agent** (`POST /api/trust/agents/{id}/revoke`): the key is marked `REVOKED` and every ACTIVE mandate of that agent is revoked in the same transaction. The ledger gets `AGENT_REVOKED`, plus a `MANDATE_REVOKED` for each of those mandates.
+  - The agent's next requests fail `SIGNATURE`.
+  - Approving a payment of that agent that is still waiting for you fails `MANDATE`.
+  - Check 4 also refuses any mandate whose agent isn't ACTIVE.
+- **Waiting payments expire after 24 hours.** An overdue `NEEDS_USER` attempt shows as expired, and approve/decline answer 409 `attempt_expired`. This is decided by its age at request time, so it holds even before the job runs.
+  - The housekeeping job then stores the state `EXPIRED` and appends `ATTEMPT_EXPIRED` to the ledger.
+  - Expired requests stay listed for 7 days.
+- **Housekeeping** (`TrustHousekeeping`, every `limely.trust.housekeeping.interval`, default 1 minute) does two things:
+  - It expires overdue attempts.
+  - It deletes `used_nonce` rows older than `limely.trust.nonce-retention` (default 10 minutes). That's safe because a replay of a nonce first used at time S passes the 2-minute timestamp check only until S + 4 minutes. Startup fails if the retention is set below 4 minutes.
+  - Tests set `limely.trust.housekeeping.enabled=false` and call the job directly.
+
+**Lock order** (documented in `MandateRepository`): `agent_key` → `payment_attempt` → `mandate` (FOR SHARE in the gate) → `cart_snapshot` → `mandate_period` → `ledger_head`. No trust path locks `app_user` or a cart.
+
+**Endpoints.** These use the session cookie and the Origin check:
+
+- `POST|GET /api/trust/agents`
+- `POST /api/trust/agents/{id}/revoke`
+- `GET /api/trust/sellers`
+- `POST /api/trust/mandates/preview`
+- `POST|GET /api/trust/mandates`
+- `POST /api/trust/mandates/{id}/revoke`
+- `GET /api/trust/attempts?state=NEEDS_USER`
+- `POST /api/trust/attempts/{id}/approve|decline`
+- `GET /api/trust/ledger`
+- `GET /api/trust/ledger/verify`
+
+The agent endpoints are `POST /api/trust/cart-snapshots` and `POST /api/trust/attempts`, with the headers `X-Agent-Id`, `X-Signature` and `Idempotency-Key`. For manual testing, use the dev agent in `tools/dev-agent/` (see its README).
 
 ## Known limitations
+
+### The application's database user can switch off the ledger triggers
+
+The append-only triggers on `ledger_entry` and `cart_snapshot` stop the application's own SQL, and any mistaken statement, from rewriting history. They can't stop someone who connects as the tables' **owner**, because an owner can run `ALTER TABLE ... DISABLE TRIGGER`. Locally and in tests the backend connects as that owner. That's why the test reset can briefly lift the TRUNCATE trigger, and why `LedgerIntegrationTest` can simulate tampering at all. Tampering is still *detected*, because `/api/trust/ledger/verify` recomputes every hash. It just isn't *prevented*.
+
+**Production fix:** use separate database roles for migrations and for the application.
+
+1. A **migration role** (for example `limely_owner`) owns every table and runs Flyway. Only deployments use it, and its credentials never reach the running application.
+2. An **application role** (for example `limely_app`) is what the backend connects as. It does not own the tables. Grant it only what it needs:
+   - `GRANT SELECT, INSERT ON ledger_entry, cart_snapshot, cart_snapshot_line TO limely_app;` and no `UPDATE`, `DELETE` or `TRUNCATE` on those three tables.
+   - `SELECT, INSERT, UPDATE` on the other trust tables, and the existing privileges on the shop tables.
+   - Without ownership it can't `ALTER TABLE`, so it can't disable the triggers. The missing privileges and the triggers then protect the ledger independently.
+3. Point Flyway at the migration role (`spring.flyway.user` / `spring.flyway.password`, or run migrations as a separate deployment step) and the datasource at the application role.
+4. For stronger guarantees, periodically export each user's `ledger_head.last_hash` somewhere the database can't change, such as an append-only log or object-lock storage. A database superuser could then rewrite a whole chain consistently and still be caught.
 
 ### All browsers share one per-IP OTP bucket behind the Next.js proxy
 

@@ -3,6 +3,7 @@ package io.github.elizabetheldhose.forensic.support;
 import org.springframework.boot.test.autoconfigure.web.servlet.MockMvcBuilderCustomizer;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
 /**
@@ -18,6 +19,13 @@ public class TestAuthConfig {
     @Bean
     public CapturingOtpSender capturingOtpSender() {
         return new CapturingOtpSender();
+    }
+
+    /** Follows system time unless a test pins it; reset before every test. */
+    @Bean
+    @Primary
+    public MutableClock mutableClock() {
+        return new MutableClock();
     }
 
     @Bean

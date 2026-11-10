@@ -45,7 +45,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "aws.opensearch.endpoint=https://localhost",
         "aws.s3.bucket-name=test-bucket",
         "spring.jpa.hibernate.ddl-auto=validate",
-        "limely.auth.otp-secret=" + TestAuthConfig.OTP_SECRET
+        "limely.auth.otp-secret=" + TestAuthConfig.OTP_SECRET,
+        // Tests call TrustHousekeeping directly; no background run may race them.
+        "limely.trust.housekeeping.enabled=false"
 })
 @AutoConfigureMockMvc
 @Import(TestAuthConfig.class)
@@ -71,6 +73,7 @@ public abstract class IntegrationTestSupport {
     @Autowired protected ObjectMapper objectMapper;
     @Autowired protected StringRedisTemplate redis;
     @Autowired protected CapturingOtpSender otpSender;
+    @Autowired protected MutableClock clock;
     @LocalServerPort protected int port;
 
     protected final HttpClient http = HttpClient.newBuilder()
@@ -83,8 +86,17 @@ public abstract class IntegrationTestSupport {
 
     @BeforeEach
     void resetState() {
-        jdbc.execute("TRUNCATE cart_item, cart, shopper_session, user_address, app_user, product, category, seller "
-                + "RESTART IDENTITY CASCADE");
+        clock.reset();
+        // ledger_entry refuses TRUNCATE; the reset (and only the reset) lifts that for one statement.
+        jdbc.execute("ALTER TABLE ledger_entry DISABLE TRIGGER ledger_entry_no_truncate");
+        try {
+            jdbc.execute("TRUNCATE ledger_entry, ledger_head, used_nonce, payment_attempt, cart_snapshot_line, "
+                    + "cart_snapshot, mandate_period, mandate, agent_key, "
+                    + "cart_item, cart, shopper_session, user_address, app_user, product, category, seller "
+                    + "RESTART IDENTITY CASCADE");
+        } finally {
+            jdbc.execute("ALTER TABLE ledger_entry ENABLE TRIGGER ledger_entry_no_truncate");
+        }
         redis.execute((org.springframework.data.redis.core.RedisCallback<Object>) connection -> {
             connection.serverCommands().flushDb();
             return null;

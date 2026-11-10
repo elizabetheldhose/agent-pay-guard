@@ -1,0 +1,42 @@
+package io.github.elizabetheldhose.forensic.trust.attempt;
+
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Per-check results of one decision, recorded in the ledger. Checks never reached are NOT_RUN. */
+final class CheckLog {
+    enum Result { PASS, FAIL, NEEDS_USER, SKIPPED, NOT_RUN }
+
+    private final Map<Check, Result> results = new EnumMap<>(Check.class);
+
+    void pass(Check check) {
+        results.put(check, Result.PASS);
+    }
+
+    void fail(Check check) {
+        results.put(check, Result.FAIL);
+    }
+
+    void needsUser(Check check) {
+        results.put(check, Result.NEEDS_USER);
+    }
+
+    void skip(Check check) {
+        results.put(check, Result.SKIPPED);
+    }
+
+    /** [{"check":"SIGNATURE","result":"PASS"}, ...] in gate order. */
+    List<Map<String, Object>> toPayload() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Check check : Check.values()) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("check", check.name());
+            entry.put("result", results.getOrDefault(check, Result.NOT_RUN).name());
+            out.add(entry);
+        }
+        return out;
+    }
+}

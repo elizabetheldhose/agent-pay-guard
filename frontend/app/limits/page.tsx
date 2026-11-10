@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { AccountPanel } from "@/components/auth/account-panel";
 import { StoreNavigation } from "@/components/store-navigation";
+import { LimitsDashboard } from "@/components/trust/limits-dashboard";
 
 export const metadata: Metadata = {
   title: "Limits and account | Limely",
@@ -18,16 +19,8 @@ export default function LimitsPage() {
         <ArrowLeft size={17} aria-hidden="true" /> Back to shop
       </Link>
       <h1 className="sr-only">Limits and account</h1>
+      <LimitsDashboard />
       <AccountPanel />
-      <section className="rounded-[28px] border border-line bg-white p-6">
-        <p className="text-xs font-bold uppercase tracking-[0.13em] text-success">Limits</p>
-        <h2 className="mt-3 font-heading text-2xl font-bold tracking-tight text-ink">
-          Your limits, your say.
-        </h2>
-        <p className="mt-2 text-sm leading-6 text-muted">
-          InstantTrust shopping authorizations will be available here soon.
-        </p>
-      </section>
       <StoreNavigation />
     </main>
   );

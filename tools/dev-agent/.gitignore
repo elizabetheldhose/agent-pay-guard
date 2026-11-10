@@ -1,0 +1,2 @@
+# Private keys and local state. Never commit.
+.keys/

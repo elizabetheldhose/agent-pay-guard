@@ -31,6 +31,12 @@ import java.util.stream.Collectors;
 @Order(Ordered.HIGHEST_PRECEDENCE + 10)
 public class OriginCheckFilter extends OncePerRequestFilter {
     private static final Set<String> STATE_CHANGING = Set.of("POST", "PATCH", "PUT", "DELETE");
+    /**
+     * Agent endpoints: authenticated only by an Ed25519 request signature, never by the session
+     * cookie, so a cross-site request gains nothing and CSRF does not apply. Exact paths only:
+     * the cookie-authenticated {@code /api/trust/attempts/{id}/approve} stays protected.
+     */
+    private static final Set<String> SIGNATURE_AUTHENTICATED = Set.of("/api/trust/attempts", "/api/trust/cart-snapshots");
     private static final String BODY = """
             {"type":"about:blank","title":"Forbidden","status":403,\
             "detail":"This request did not come from an allowed origin."}""";
@@ -50,7 +56,8 @@ public class OriginCheckFilter extends OncePerRequestFilter {
         String path = request.getRequestURI().substring(request.getContextPath().length());
         return !STATE_CHANGING.contains(request.getMethod())
                 || !path.startsWith("/api/")
-                || path.startsWith("/api/v1/");
+                || path.startsWith("/api/v1/")
+                || ("POST".equals(request.getMethod()) && SIGNATURE_AUTHENTICATED.contains(path));
     }
 
     @Override
