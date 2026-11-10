@@ -8,6 +8,7 @@ import org.springframework.core.task.AsyncTaskExecutor;
 import org.springframework.core.task.support.TaskExecutorAdapter;
 import org.springframework.scheduling.annotation.EnableAsync;
 
+import java.util.TimeZone;
 import java.util.concurrent.Executors;
 
 /**
@@ -18,6 +19,7 @@ import java.util.concurrent.Executors;
 public class FraudForensicApplication {
 
     public static void main(String[] args) {
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
         SpringApplication.run(FraudForensicApplication.class, args);
     }
 

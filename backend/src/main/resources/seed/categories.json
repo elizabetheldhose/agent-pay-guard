@@ -1,0 +1,10 @@
+[
+  { "slug": "fruits", "name": "Fruits", "sortOrder": 1 },
+  { "slug": "vegetables", "name": "Vegetables", "sortOrder": 2 },
+  { "slug": "dairy-eggs", "name": "Dairy & eggs", "sortOrder": 3 },
+  { "slug": "bakery", "name": "Bakery", "sortOrder": 4 },
+  { "slug": "staples", "name": "Staples", "sortOrder": 5 },
+  { "slug": "snacks", "name": "Snacks", "sortOrder": 6 },
+  { "slug": "beverages", "name": "Beverages", "sortOrder": 7 },
+  { "slug": "household", "name": "Household", "sortOrder": 8 }
+]
