@@ -19,6 +19,14 @@ import java.util.Optional;
  * row lock is taken by {@link #lockForIncrement} or {@link #bumpVersionIfMatches}, and only
  * after that does any statement touch {@code cart_item}. Concurrent writes to one cart therefore
  * queue on the cart row instead of deadlocking.</p>
+ *
+ * <p><strong>Sign-in merge.</strong> The merge extends the same order:
+ * {@code shopper_session} (guest, {@code FOR UPDATE}) → {@code app_user} → user {@code cart} →
+ * guest {@code cart} → {@code cart_item}. The user cart row is always locked before the guest cart
+ * row, and no other path locks two carts.</p>
+ *
+ * <p><strong>Ownership.</strong> A cart has exactly one owner: a guest session
+ * ({@code session_id}) or a user ({@code user_id}); see V3.</p>
  */
 @Repository
 public class CartRepository {
@@ -50,6 +58,30 @@ public class CartRepository {
                 .stream().findFirst();
     }
 
+    /** A cart line as the merge sees it. */
+    public record MergeLine(long productId, int quantity, int priceAtAddPaise, OffsetDateTime addedAt,
+                            boolean active, int stockQty) {}
+
+    private static final RowMapper<CartRef> REF_MAPPER =
+            (rs, rowNum) -> new CartRef(rs.getLong("id"), rs.getLong("version"));
+
+    public Optional<CartRef> findByUser(long userId) {
+        return jdbc.query("SELECT id, version FROM cart WHERE user_id = :userId",
+                new MapSqlParameterSource("userId", userId), REF_MAPPER).stream().findFirst();
+    }
+
+    /** Locks the user's cart row until commit, if it exists. */
+    public Optional<CartRef> lockByUser(long userId) {
+        return jdbc.query("SELECT id, version FROM cart WHERE user_id = :userId FOR UPDATE",
+                new MapSqlParameterSource("userId", userId), REF_MAPPER).stream().findFirst();
+    }
+
+    /** Locks the guest session's cart row until commit, if it exists. */
+    public Optional<CartRef> lockBySession(long sessionId) {
+        return jdbc.query("SELECT id, version FROM cart WHERE session_id = :sessionId FOR UPDATE",
+                new MapSqlParameterSource("sessionId", sessionId), REF_MAPPER).stream().findFirst();
+    }
+
     public Optional<CartRef> findBySession(long sessionId) {
         return jdbc.query("SELECT id, version FROM cart WHERE session_id = :sessionId",
                 new MapSqlParameterSource("sessionId", sessionId),
@@ -71,6 +103,80 @@ public class CartRepository {
                         """,
                 new MapSqlParameterSource("sessionId", sessionId).addValue("now", utc(now)),
                 (rs, rowNum) -> new CartRef(rs.getLong("id"), rs.getLong("version")));
+    }
+
+    /** {@link #lockForIncrement} for a signed-in user's cart. */
+    public CartRef lockForIncrementByUser(long userId, Instant now) {
+        return jdbc.queryForObject("""
+                        INSERT INTO cart (user_id, version, created_at, updated_at)
+                        VALUES (:userId, 1, :now, :now)
+                        ON CONFLICT (user_id) WHERE user_id IS NOT NULL DO UPDATE
+                            SET version = cart.version + 1, updated_at = EXCLUDED.updated_at
+                        RETURNING id, version
+                        """,
+                new MapSqlParameterSource("userId", userId).addValue("now", utc(now)), REF_MAPPER);
+    }
+
+    /**
+     * Moves a guest cart to a user as-is (sign-in when the user has no cart yet). The caller holds
+     * the lock on the guest cart row.
+     */
+    public long reassignToUser(long cartId, long userId, Instant now) {
+        Long version = jdbc.queryForObject("""
+                        UPDATE cart SET user_id = :userId, session_id = NULL,
+                                        version = version + 1, updated_at = :now
+                        WHERE id = :cartId
+                        RETURNING version
+                        """,
+                new MapSqlParameterSource("cartId", cartId).addValue("userId", userId)
+                        .addValue("now", utc(now)), Long.class);
+        if (version == null) {
+            throw new IllegalStateException("Reassigned cart vanished while locked.");
+        }
+        return version;
+    }
+
+    /** Lines with product state, for the merge. Call only while holding the cart row lock. */
+    public List<MergeLine> findMergeLines(long cartId) {
+        return jdbc.query("""
+                        SELECT ci.product_id, ci.quantity, ci.price_at_add_paise, ci.added_at,
+                               p.active, p.stock_qty
+                        FROM cart_item ci JOIN product p ON p.id = ci.product_id
+                        WHERE ci.cart_id = :cartId
+                        ORDER BY ci.product_id
+                        """,
+                new MapSqlParameterSource("cartId", cartId),
+                (rs, rowNum) -> new MergeLine(rs.getLong("product_id"), rs.getInt("quantity"),
+                        rs.getInt("price_at_add_paise"), rs.getObject("added_at", OffsetDateTime.class),
+                        rs.getBoolean("active"), rs.getInt("stock_qty")));
+    }
+
+    /** Inserts a merged line, keeping the guest line's price_at_add and added_at. */
+    public void insertLine(long cartId, long productId, int quantity, int priceAtAddPaise, OffsetDateTime addedAt) {
+        jdbc.update("""
+                        INSERT INTO cart_item (cart_id, product_id, quantity, price_at_add_paise, added_at)
+                        VALUES (:cartId, :productId, :quantity, :price, :addedAt)
+                        """,
+                new MapSqlParameterSource("cartId", cartId).addValue("productId", productId)
+                        .addValue("quantity", quantity).addValue("price", priceAtAddPaise)
+                        .addValue("addedAt", addedAt));
+    }
+
+    /** Unconditional version bump; the caller already holds the cart row lock. */
+    public long bumpVersion(long cartId, Instant now) {
+        Long version = jdbc.queryForObject("""
+                        UPDATE cart SET version = version + 1, updated_at = :now
+                        WHERE id = :cartId RETURNING version
+                        """,
+                new MapSqlParameterSource("cartId", cartId).addValue("now", utc(now)), Long.class);
+        if (version == null) {
+            throw new IllegalStateException("Cart vanished while locked.");
+        }
+        return version;
+    }
+
+    public void deleteCart(long cartId) {
+        jdbc.update("DELETE FROM cart WHERE id = :cartId", new MapSqlParameterSource("cartId", cartId));
     }
 
     /**

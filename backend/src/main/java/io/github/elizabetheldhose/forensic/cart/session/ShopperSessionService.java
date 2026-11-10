@@ -16,9 +16,10 @@ import java.util.Base64;
 import java.util.Optional;
 
 /**
- * Anonymous shopper sessions.
+ * Shopper sessions, guest or signed in.
  *
- * <p>The browser holds a random 256-bit token (base64url, 43 characters) in an HttpOnly cookie.
+ * <p>A signed-in session is the same kind of row with {@code user_id} set; each device has its
+ * own row. The browser holds a random 256-bit token (base64url, 43 characters) in an HttpOnly cookie.
  * The database stores only {@code SHA-256(token bytes)}, so a database leak does not expose
  * usable session cookies.</p>
  */
@@ -42,10 +43,20 @@ public class ShopperSessionService {
         this.clock = clock;
     }
 
-    /** What the request's cookie says about the shopper's session. */
-    public record Lookup(Optional<Long> sessionId, boolean staleCookie) {
-        static Lookup none() {
-            return new Lookup(Optional.empty(), false);
+    /**
+     * What the request's cookie says about the shopper's session.
+     *
+     * @param sessionId   the live session, if any
+     * @param userId      the signed-in user; empty for guests
+     * @param staleCookie the request carried a cookie that matches no live session
+     */
+    public record Lookup(Optional<Long> sessionId, Optional<Long> userId, boolean staleCookie) {
+        public static Lookup none() {
+            return new Lookup(Optional.empty(), Optional.empty(), false);
+        }
+
+        public boolean signedIn() {
+            return userId.isPresent();
         }
     }
 
@@ -63,18 +74,38 @@ public class ShopperSessionService {
         }
         Optional<byte[]> raw = decode(token.get());
         if (raw.isEmpty()) {
-            return new Lookup(Optional.empty(), true);
+            return new Lookup(Optional.empty(), Optional.empty(), true);
         }
-        Optional<Long> id = repository.findActiveId(sha256(raw.get()), clock.instant());
-        return new Lookup(id, id.isEmpty());
+        return repository.findActive(sha256(raw.get()), clock.instant())
+                .map(row -> new Lookup(Optional.of(row.id()), Optional.ofNullable(row.userId()), false))
+                .orElseGet(() -> new Lookup(Optional.empty(), Optional.empty(), true));
     }
 
-    /** Creates a session row. Call inside the write transaction so a failed write leaves no session. */
+    /** Creates a guest session row. Call inside the write transaction so a failed write leaves no session. */
     public NewSession create() {
+        return insert(null);
+    }
+
+    /** Creates a signed-in session with a fresh token. Call inside the sign-in transaction. */
+    public NewSession createForUser(long userId) {
+        return insert(userId);
+    }
+
+    /** Locks the session row until commit; false if it no longer exists. */
+    public boolean lock(long sessionId) {
+        return repository.lock(sessionId);
+    }
+
+    /** Deletes the session; its token stops working immediately. A guest cart goes with it. */
+    public void delete(long sessionId) {
+        repository.delete(sessionId);
+    }
+
+    private NewSession insert(Long userId) {
         byte[] raw = new byte[TOKEN_BYTES];
         random.nextBytes(raw);
         Instant now = clock.instant();
-        long id = repository.insert(sha256(raw), now, now.plus(properties.ttl()));
+        long id = repository.insert(sha256(raw), userId, now, now.plus(properties.ttl()));
         return new NewSession(id, ENCODER.encodeToString(raw));
     }
 

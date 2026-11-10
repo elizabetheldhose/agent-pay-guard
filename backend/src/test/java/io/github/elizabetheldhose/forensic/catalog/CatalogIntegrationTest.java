@@ -6,11 +6,13 @@ import io.github.elizabetheldhose.forensic.catalog.entity.SellerEntity;
 import io.github.elizabetheldhose.forensic.catalog.repository.CategoryRepository;
 import io.github.elizabetheldhose.forensic.catalog.repository.ProductRepository;
 import io.github.elizabetheldhose.forensic.catalog.repository.SellerRepository;
+import io.github.elizabetheldhose.forensic.support.TestAuthConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -28,9 +30,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
         "aws.opensearch.endpoint=https://localhost",
         "aws.s3.bucket-name=test-bucket",
-        "spring.jpa.hibernate.ddl-auto=validate"
+        "spring.jpa.hibernate.ddl-auto=validate",
+        "limely.auth.otp-secret=" + TestAuthConfig.OTP_SECRET
 })
 @AutoConfigureMockMvc
+// The app needs an OtpSender bean to start (fail closed); tests use the capturing fake.
+@Import(TestAuthConfig.class)
 // Fails (rather than skips) when Docker is unavailable, so a green build always means these ran.
 @Testcontainers
 class CatalogIntegrationTest {

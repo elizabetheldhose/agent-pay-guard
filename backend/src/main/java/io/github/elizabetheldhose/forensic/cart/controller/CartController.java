@@ -27,8 +27,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Guest cart API. The shopper is identified only by the {@code limely_sid} cookie; GET never
- * creates a session, and the first successful write does.
+ * Cart API. The shopper is identified only by the {@code limely_sid} cookie: a signed-in
+ * session works on the user's cart (shared by all their devices), a guest session on its own
+ * cart. GET never creates a session, and the first successful guest write does.
  *
  * <p>Bodies must be {@code application/json} (enforced by {@code @RequestBody}, which also keeps
  * plain cross-site form posts out). The mappings deliberately omit {@code consumes}: a
@@ -53,13 +54,13 @@ public class CartController {
     public ResponseEntity<CartDto> getCart(HttpServletRequest request) {
         Lookup lookup = sessions.lookup(request);
         ResponseCookie clear = lookup.staleCookie() ? sessions.clearingCookie() : null;
-        return respond(cartService.getCart(lookup.sessionId()), clear);
+        return respond(cartService.getCart(lookup), clear);
     }
 
     @PostMapping("/items")
     public ResponseEntity<CartDto> addItem(@Valid @RequestBody AddItemRequest body, HttpServletRequest request) {
         Lookup lookup = sessions.lookup(request);
-        WriteResult result = cartService.addItem(lookup.sessionId(), body.productSlug(), body.quantityOrDefault());
+        WriteResult result = cartService.addItem(lookup, body.productSlug(), body.quantityOrDefault());
         ResponseCookie cookie = result.newSession() != null
                 ? sessions.sessionCookie(result.newSession().token())
                 : null;
@@ -72,7 +73,7 @@ public class CartController {
             @Valid @RequestBody SetQuantityRequest body,
             HttpServletRequest request) {
         Lookup lookup = sessions.lookup(request);
-        return respond(cartService.setQuantity(lookup.sessionId(), productSlug, body.quantity(),
+        return respond(cartService.setQuantity(lookup, productSlug, body.quantity(),
                 body.expectedVersion()), null);
     }
 
@@ -82,7 +83,7 @@ public class CartController {
             @RequestParam @Min(value = 0, message = "expectedVersion must be zero or greater.") long expectedVersion,
             HttpServletRequest request) {
         Lookup lookup = sessions.lookup(request);
-        return respond(cartService.removeItem(lookup.sessionId(), productSlug, expectedVersion), null);
+        return respond(cartService.removeItem(lookup, productSlug, expectedVersion), null);
     }
 
     private static ResponseEntity<CartDto> respond(CartDto cart, ResponseCookie cookie) {

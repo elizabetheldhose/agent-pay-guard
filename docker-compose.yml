@@ -20,5 +20,30 @@ services:
       timeout: 5s
       retries: 10
 
+  # OTP codes and sign-in rate limits only. Local development; no persistence on purpose.
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    command:
+      [
+        "redis-server",
+        "--requirepass",
+        "${REDIS_PASSWORD:?Set REDIS_PASSWORD in the root .env file}",
+        "--save",
+        "",
+        "--appendonly",
+        "no",
+      ]
+    ports:
+      # Set REDIS_PORT in .env if 6379 is taken; the backend reads the same variable.
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
 volumes:
   limely-postgres-data:

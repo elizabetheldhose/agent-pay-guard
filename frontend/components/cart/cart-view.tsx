@@ -11,7 +11,11 @@ import {
   ShoppingBasket,
   Truck,
 } from "lucide-react";
+import { Suspense } from "react";
+import { useAuth } from "@/components/auth/auth-provider";
 import { useCart } from "@/components/cart/cart-provider";
+import { MergeNotice } from "@/components/cart/merge-notice";
+import { loginHref } from "@/lib/auth";
 import { QuantityStepper } from "@/components/cart/quantity-stepper";
 import { formatPaise } from "@/lib/api";
 import type { Cart, CartLine } from "@/lib/cart";
@@ -38,6 +42,10 @@ export function CartView() {
           )}
         </div>
       </header>
+
+      <Suspense fallback={null}>
+        <MergeNotice />
+      </Suspense>
 
       {status === "loading" && <CartSkeleton />}
 
@@ -66,6 +74,9 @@ export function CartView() {
 function FilledCart({ cart }: { cart: Cart }) {
   const { bill } = cart;
   const canPay = cart.itemCount > 0;
+  // Paying requires an account; guests sign in first and come back to checkout.
+  const { status: authStatus } = useAuth();
+  const payHref = authStatus === "signedIn" ? "/checkout" : loginHref("/checkout");
 
   return (
     <>
@@ -163,7 +174,7 @@ function FilledCart({ cart }: { cart: Cart }) {
           </div>
           {canPay ? (
             <Link
-              href="/checkout"
+              href={payHref}
               className="flex min-h-12 flex-1 items-center justify-center gap-1 rounded-full bg-lime px-5 text-sm font-bold text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             >
               Proceed to pay <ChevronRight size={17} aria-hidden="true" />

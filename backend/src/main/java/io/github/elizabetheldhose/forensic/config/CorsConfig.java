@@ -26,11 +26,17 @@ public class CorsConfig implements WebMvcConfigurer {
     public void addCorsMappings(CorsRegistry registry) {
         // The guest cart is called from the browser through the Next.js /api rewrite, which
         // forwards the page's Origin header, so the backend sees these calls as cross-origin.
-        // The cart needs PATCH and DELETE. This mapping is registered first so it wins for
-        // /api/cart/**, and leaves the rule below (investigator and catalog) unchanged.
+        // The cart and profile need PATCH/DELETE. These mappings are registered first so they win
+        // for their paths, and leave the rule below (investigator and catalog) unchanged.
         registry.addMapping("/api/cart/**")
                 .allowedOrigins(allowedOrigins)
                 .allowedMethods("GET", "POST", "PATCH", "DELETE", "OPTIONS");
+        registry.addMapping("/api/auth/**")
+                .allowedOrigins(allowedOrigins)
+                .allowedMethods("POST", "OPTIONS");
+        registry.addMapping("/api/me/**")
+                .allowedOrigins(allowedOrigins)
+                .allowedMethods("GET", "POST", "PATCH", "OPTIONS");
         registry.addMapping("/**")
                 .allowedOrigins(allowedOrigins)
                 .allowedMethods("GET", "POST", "PUT", "OPTIONS");

@@ -12,6 +12,7 @@ import io.github.elizabetheldhose.forensic.cart.repository.CartRepository.CartRe
 import io.github.elizabetheldhose.forensic.cart.repository.CartRepository.LineRow;
 import io.github.elizabetheldhose.forensic.cart.repository.CartRepository.ProductRow;
 import io.github.elizabetheldhose.forensic.cart.session.ShopperSessionService;
+import io.github.elizabetheldhose.forensic.cart.session.ShopperSessionService.Lookup;
 import io.github.elizabetheldhose.forensic.cart.session.ShopperSessionService.NewSession;
 import io.github.elizabetheldhose.forensic.catalog.exception.ProductNotFoundException;
 import org.springframework.stereotype.Service;
@@ -46,10 +47,18 @@ public class CartService {
     public record WriteResult(CartDto cart, NewSession newSession) {}
 
     @Transactional(readOnly = true)
-    public CartDto getCart(Optional<Long> sessionId) {
-        return sessionId.flatMap(carts::findBySession)
+    public CartDto getCart(Lookup shopper) {
+        return findCart(shopper)
                 .map(cart -> load(cart.id(), cart.version()))
                 .orElseGet(() -> CartDto.empty(billCalculator.empty()));
+    }
+
+    /** The signed-in user's cart, or the guest session's cart. */
+    private Optional<CartRef> findCart(Lookup shopper) {
+        if (shopper.userId().isPresent()) {
+            return carts.findByUser(shopper.userId().get());
+        }
+        return shopper.sessionId().flatMap(carts::findBySession);
     }
 
     /**
@@ -58,7 +67,7 @@ public class CartService {
      * zero stock, so a concurrent stock change still ends in 422, never a constraint error.
      */
     @Transactional
-    public WriteResult addItem(Optional<Long> sessionId, String slug, int quantity) {
+    public WriteResult addItem(Lookup shopper, String slug, int quantity) {
         requireWithinCap(quantity);
         ProductRow product = carts.findProduct(slug).filter(ProductRow::active)
                 .orElseThrow(() -> new ProductNotFoundException(slug));
@@ -68,16 +77,18 @@ public class CartService {
 
         NewSession created = null;
         long sid;
-        if (sessionId.isPresent()) {
-            sid = sessionId.get();
+        if (shopper.sessionId().isPresent()) {
+            sid = shopper.sessionId().get();
             sessions.touch(sid);
         } else {
             created = sessions.create();
             sid = created.id();
         }
 
-        // Lock order: cart row first (create-or-bump), then cart_item.
-        CartRef cart = carts.lockForIncrement(sid, clock.instant());
+        // Lock order: session (touch) → cart row (create-or-bump) → cart_item.
+        CartRef cart = shopper.userId().isPresent()
+                ? carts.lockForIncrementByUser(shopper.userId().get(), clock.instant())
+                : carts.lockForIncrement(sid, clock.instant());
         carts.upsertIncrement(cart.id(), product.id(), quantity, properties.maxQuantityPerLine(), clock.instant())
                 .orElseThrow(() -> outOfStock(slug));
         return new WriteResult(load(cart.id(), cart.version()), created);
@@ -88,7 +99,7 @@ public class CartService {
      * the product has since become inactive, so shoppers can always clear unavailable lines.
      */
     @Transactional
-    public CartDto setQuantity(Optional<Long> sessionId, String slug, int quantity, long expectedVersion) {
+    public CartDto setQuantity(Lookup shopper, String slug, int quantity, long expectedVersion) {
         requireWithinCap(quantity);
         ProductRow product = carts.findProduct(slug).orElseThrow(() -> new ProductNotFoundException(slug));
         if (quantity > 0) {
@@ -103,8 +114,8 @@ public class CartService {
             }
         }
 
-        long sid = sessionId.orElseThrow(() -> new CartItemNotFoundException(slug));
-        CartRef cart = carts.findBySession(sid).orElseThrow(() -> new CartItemNotFoundException(slug));
+        long sid = shopper.sessionId().orElseThrow(() -> new CartItemNotFoundException(slug));
+        CartRef cart = findCart(shopper).orElseThrow(() -> new CartItemNotFoundException(slug));
         sessions.touch(sid);
 
         // Lock order: cart row first (conditional version bump), then cart_item.
@@ -122,8 +133,8 @@ public class CartService {
     }
 
     @Transactional
-    public CartDto removeItem(Optional<Long> sessionId, String slug, long expectedVersion) {
-        return setQuantity(sessionId, slug, 0, expectedVersion);
+    public CartDto removeItem(Lookup shopper, String slug, long expectedVersion) {
+        return setQuantity(shopper, slug, 0, expectedVersion);
     }
 
     private CartDto load(long cartId, long version) {
