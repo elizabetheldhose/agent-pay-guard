@@ -4,6 +4,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
 
 import java.time.Duration;
@@ -18,7 +19,8 @@ import java.time.Duration;
  * @param resendCooldown   minimum gap between two sends to one phone
  * @param sendWindow       window for the per-phone and per-IP send limits
  * @param maxSendsPerPhone codes sent to one phone per window
- * @param maxSendsPerIp    code requests from one client IP per window (counted even when refused)
+ * @param ipHourlyLimit    code requests from one client IP per {@code sendWindow} (1 hour by default),
+ *                         counted even when refused; {@code limely.auth.ip-hourly-limit}, default 20
  */
 @Validated
 @ConfigurationProperties("limely.auth")
@@ -32,13 +34,13 @@ public record AuthProperties(
         @NotNull Duration resendCooldown,
         @NotNull Duration sendWindow,
         @Min(1) int maxSendsPerPhone,
-        @Min(1) int maxSendsPerIp
+        @DefaultValue("20") @Min(1) int ipHourlyLimit
 ) {
     @Override
     public String toString() {
         // Never print the secret (Boot can log bound properties on failure).
         return "AuthProperties[codeTtl=" + codeTtl + ", maxAttempts=" + maxAttempts + ", lockDuration="
                 + lockDuration + ", resendCooldown=" + resendCooldown + ", sendWindow=" + sendWindow
-                + ", maxSendsPerPhone=" + maxSendsPerPhone + ", maxSendsPerIp=" + maxSendsPerIp + "]";
+                + ", maxSendsPerPhone=" + maxSendsPerPhone + ", ipHourlyLimit=" + ipHourlyLimit + "]";
     }
 }

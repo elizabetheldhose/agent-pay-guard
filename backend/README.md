@@ -8,7 +8,17 @@ The Maven compiler is configured for Java 25; use a JDK 25 installation to run t
 
 1. From the repository root, copy `.env.example` to `.env` and set local-only values for `POSTGRES_PASSWORD`, `REDIS_PASSWORD` and `LIMELY_OTP_SECRET` (32+ characters, e.g. `openssl rand -base64 48`).
 2. Start PostgreSQL and Redis: `docker compose up -d`.
-3. From `backend/`, run the backend with the dev profile: `mvn spring-boot:run -Dspring-boot.run.profiles=dev`.
+3. Run the backend with the dev profile. Either:
+   - **Windows / PowerShell:** from the repository root, run `.\run-backend.ps1`. It loads the root `.env` into the current PowerShell session and runs `mvn spring-boot:run` with the dev profile from `backend/`. Pass Spring arguments after it, e.g. `.\run-backend.ps1 --server.port=8089`.
+   - **Any shell:** from `backend/`, run `mvn spring-boot:run -Dspring-boot.run.profiles=dev`.
+
+   About `run-backend.ps1`:
+   - **Which variables it sets:** every `KEY=VALUE` line in `.env`. Optional quotes and an `export ` prefix are allowed, and comment lines are skipped. A `.env` value replaces a session variable of the same name, and the variables stay set in that PowerShell window after the backend stops.
+   - **What it prints:** only the variable names, never the values.
+   - **Checks before starting:** it stops early if `.env`, `POSTGRES_PASSWORD`, `REDIS_PASSWORD` or a 32+ character `LIMELY_OTP_SECRET` is missing, or if `mvn` isn't on `PATH`.
+   - **Execution policy:** if your policy blocks scripts, run it with `powershell -ExecutionPolicy Bypass -File .\run-backend.ps1`.
+
+   The sign-in code is printed to this console (`[DEV ONLY] Sign-in code for … is 123456`).
 
 The dev profile imports `../.env`, runs Flyway, validates the schema with Hibernate, and seeds categories, sellers, and products from `src/main/resources/seed/` only if all three catalog tables are empty. The database data persists in the named `limely-postgres-data` volume. Override datasource configuration with `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, and `SPRING_DATASOURCE_PASSWORD` when needed.
 
@@ -47,10 +57,10 @@ Rules, all enforced server-side:
 - **Code generation and storage:** a 6-digit code from `SecureRandom`. Redis stores only `HMAC-SHA256(LIMELY_OTP_SECRET, phone + ":" + code)` for 5 minutes. Comparison is constant-time and the code is deleted on success.
 - **Redis key names:** built from `HMAC(secret, phone)` and `HMAC(secret, "ip:" + ip)`, so a Redis dump can't be matched against phone numbers.
 - **Wrong codes:** 5 wrong codes delete the code and lock the phone for 15 minutes.
-- **Send limits:** a 30-second resend cooldown, 5 sends per phone per hour, and 20 requests per client IP per hour. Every refusal is a `429` problem with a `code` (`otp_locked`, `otp_cooldown` or `otp_rate_limited`), `retryAfterSeconds` and a `Retry-After` header.
-- **Client IP:** the IP is the TCP peer address. Forwarded headers are ignored, because the Next.js rewrite proxy passes a client's `X-Forwarded-For` through untouched. Behind that proxy every browser therefore shares one per-IP bucket.
+- **Send limits:** a 30-second resend cooldown, 5 sends per phone per hour, and 20 requests per client IP per hour (`limely.auth.ip-hourly-limit`; the `dev` profile sets 200, see [Known limitations](#known-limitations)). Every refusal is a `429` problem with a `code` (`otp_locked`, `otp_cooldown` or `otp_rate_limited`), `retryAfterSeconds` and a `Retry-After` header.
+- **Client IP:** the IP is the TCP peer address. Forwarded headers are ignored, because the Next.js rewrite proxy passes a client's `X-Forwarded-For` through untouched. Behind that proxy every browser therefore shares one per-IP bucket (see [Known limitations](#known-limitations)).
 - **Logging:** phones are masked in logs and codes are never logged, except by the dev-only `ConsoleOtpSender`, which prints the code.
-- **Fail closed:** there is no `OtpSender` outside the `dev` profile, so the application **does not start** until a real sender bean is added. A missing secret also stops startup. If Redis is unavailable, the OTP endpoints return `503`.
+- **Fail closed:** there is no `OtpSender` outside the `dev` profile, so the application **does not start** until a real sender bean is added. A missing secret also stops startup. If Redis is unavailable, the OTP endpoints return `503`, and the error log names the exception class and message, with the Redis password, OTP secret and hex key names masked.
 - **On success, in one transaction:**
   1. Find or create the user.
   2. Merge the guest cart into the user's cart. With no user cart, the guest cart is reassigned. Otherwise the result is the union of both: the larger quantity wins, the user's `price_at_add` is kept, quantities are capped at `min(stock, 10)`, and inactive lines are kept but not billed.
@@ -58,6 +68,30 @@ Rules, all enforced server-side:
 - **Cart ownership:** one user cart is shared by all of that user's devices.
 
 **Origin check (CSRF).** `POST`, `PATCH`, `PUT` and `DELETE` under `/api/**` need an `Origin` header from `limely.security.allowed-origins`, which defaults to the CORS origins. Requests without one get `403`. The investigator's `/api/v1/**` is exempt.
+
+## Known limitations
+
+### All browsers share one per-IP OTP bucket behind the Next.js proxy
+
+The browser calls `/api/*` on the Next.js server, which forwards to this backend through a `rewrites()` proxy. From the backend's point of view, every request therefore comes from the Next.js server's own address.
+
+The backend can't safely use `X-Forwarded-For` to recover the real client. The Next.js 16 rewrite proxy passes a client-supplied `X-Forwarded-For` through **unchanged** and adds nothing when there isn't one. If the backend trusted it, anyone could pick a fresh value per request and get a fresh rate-limit bucket. So `OtpService` keys the per-IP limit on the TCP peer only. `OtpIntegrationTest.spoofedForwardedHeadersDoNotBypassThePerIpLimit` proves that spoofed headers don't help.
+
+Consequences while the backend sits behind the Next.js proxy:
+
+- `limely.auth.ip-hourly-limit` (default 20 per hour) applies to **all browsers together**. Twenty code requests in an hour, from anyone, refuse further requests from everyone with `429 otp_rate_limited` until the window ends.
+- This makes the limit a denial-of-service lever: an attacker can use up the shared bucket and block sign-in for everyone.
+- The per-phone protections are unaffected because they don't depend on the IP: the resend cooldown, 5 sends per phone per hour, and 5 wrong attempts followed by a 15-minute lock.
+- Locally, the `dev` profile raises the limit to 200 so testing doesn't trip it.
+
+**Production fix.** Put a reverse proxy you control (nginx, or a cloud load balancer) in front of the Next.js server, and configure it to **overwrite** `X-Forwarded-For` with the connecting client's address rather than append to it. For nginx that's `proxy_set_header X-Forwarded-For $remote_addr;`. Then have the backend trust that header only on requests arriving from that proxy's address, and fall back to the TCP peer for everything else. Concretely:
+
+1. Have the reverse proxy set the header for every request, so a client-supplied value never survives.
+2. Make sure Next.js forwards the header to the backend. Its rewrite proxy already passes it through unchanged.
+3. Make the backend reachable only through the reverse proxy and Next.js, on a private network or behind a firewall. A client can then never connect directly with a forged header.
+4. In the backend, resolve the client IP from `X-Forwarded-For` **only** when the TCP peer is a known proxy address. That proxy chain is Next.js, and in front of it the reverse proxy. Configure the trusted addresses explicitly (for example Tomcat's `RemoteIpValve` with `server.tomcat.remoteip.internal-proxies` set to those exact addresses, not the default private ranges) and add a test like the spoofing test above for the new rule.
+
+Until then, keep `limely.auth.ip-hourly-limit` at a level that tolerates all users sharing it, or treat the per-phone limits as the main protection.
 
 ## Tests
 

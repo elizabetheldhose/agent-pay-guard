@@ -2,9 +2,15 @@ package io.github.elizabetheldhose.forensic.auth.otp;
 
 import io.github.elizabetheldhose.forensic.auth.config.AuthProperties;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.support.PropertiesLoaderUtils;
 
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -57,5 +63,31 @@ class OtpUnitTest {
     void propertiesNeverPrintTheSecret() {
         assertThat(new AuthProperties("s3cr3t".repeat(6), Duration.ofMinutes(5), 5, Duration.ofMinutes(15),
                 Duration.ofSeconds(30), Duration.ofHours(1), 5, 20).toString()).doesNotContain("s3cr3t");
+    }
+
+    @Test
+    void perIpLimitDefaultsToTwentyAndIsConfigurable() {
+        assertThat(bind(Map.of()).ipHourlyLimit()).isEqualTo(20);
+        assertThat(bind(Map.of("limely.auth.ip-hourly-limit", "75")).ipHourlyLimit()).isEqualTo(75);
+    }
+
+    @Test
+    void devProfileRaisesThePerIpLimitTo200() throws Exception {
+        assertThat(PropertiesLoaderUtils.loadProperties(new ClassPathResource("application-dev.properties"))
+                .getProperty("limely.auth.ip-hourly-limit")).isEqualTo("200");
+    }
+
+    private static AuthProperties bind(Map<String, String> extra) {
+        Map<String, String> source = new HashMap<>(Map.of(
+                "limely.auth.otp-secret", "x".repeat(32),
+                "limely.auth.code-ttl", "5m",
+                "limely.auth.max-attempts", "5",
+                "limely.auth.lock-duration", "15m",
+                "limely.auth.resend-cooldown", "30s",
+                "limely.auth.send-window", "1h",
+                "limely.auth.max-sends-per-phone", "5"));
+        source.putAll(extra);
+        return new Binder(new MapConfigurationPropertySource(source))
+                .bind("limely.auth", AuthProperties.class).get();
     }
 }

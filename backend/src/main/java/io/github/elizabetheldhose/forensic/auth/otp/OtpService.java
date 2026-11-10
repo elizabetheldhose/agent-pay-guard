@@ -4,8 +4,14 @@ import io.github.elizabetheldhose.forensic.auth.config.AuthProperties;
 import io.github.elizabetheldhose.forensic.auth.otp.OtpStore.CheckResult;
 import io.github.elizabetheldhose.forensic.auth.otp.OtpStore.RequestResult;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Issues and checks sign-in codes. Phones are masked in every log line and codes are never logged.
@@ -20,13 +26,22 @@ public class OtpService {
     private final OtpCrypto crypto;
     private final OtpSender sender;
     private final AuthProperties properties;
+    /** Values that must never reach a log line, even inside a driver's exception message. */
+    private final List<String> secrets;
+
+    private static final Pattern LONG_HEX = Pattern.compile("\\b[0-9a-fA-F]{32,}\\b");
+    private static final Pattern WHITESPACE_RUNS = Pattern.compile("[\\r\\n\\t]+");
+    private static final int MAX_DESCRIPTION = 300;
 
     /** {@code sender} is required: with no {@link OtpSender} bean the context fails to start. */
-    public OtpService(OtpStore store, OtpCrypto crypto, OtpSender sender, AuthProperties properties) {
+    public OtpService(OtpStore store, OtpCrypto crypto, OtpSender sender, AuthProperties properties,
+                      @Value("${spring.data.redis.password:}") String redisPassword) {
         this.store = store;
         this.crypto = crypto;
         this.sender = sender;
         this.properties = properties;
+        this.secrets = Stream.of(redisPassword, properties.otpSecret())
+                .filter(value -> value != null && !value.isEmpty()).toList();
     }
 
     /**
@@ -43,9 +58,9 @@ public class OtpService {
         try {
             result = store.recordRequest(phoneKey, crypto.ipKey(clientIp), crypto.codeMac(phone, code),
                     properties.codeTtl(), properties.resendCooldown(), properties.sendWindow(),
-                    properties.maxSendsPerPhone(), properties.maxSendsPerIp());
+                    properties.maxSendsPerPhone(), properties.ipHourlyLimit());
         } catch (DataAccessException redisDown) {
-            log.error("OTP store unavailable; refusing sign-in request");
+            log.error("OTP store unavailable; refusing sign-in request: {}", describe(redisDown));
             throw new OtpUnavailableException(redisDown);
         }
 
@@ -108,7 +123,7 @@ public class OtpService {
                 default -> throw new IllegalStateException("Unhandled status " + check.status());
             }
         } catch (DataAccessException redisDown) {
-            log.error("OTP store unavailable; refusing verification");
+            log.error("OTP store unavailable; refusing verification: {}", describe(redisDown));
             throw new OtpUnavailableException(redisDown);
         }
     }
@@ -122,6 +137,31 @@ public class OtpService {
             log.error("Sign-in code delivery failed for {}", PhoneNumbers.mask(phone));
             throw new OtpUnavailableException(failure);
         }
+    }
+
+    /**
+     * {@code Class: message}, plus the root cause when it differs, on one line. The Redis password
+     * and OTP secret are masked if a driver ever echoes them, and long hex strings (our HMAC key
+     * names and code hashes) are masked too. Phones and codes are never sent to Redis, so they
+     * cannot appear here.
+     */
+    String describe(Throwable failure) {
+        StringBuilder text = new StringBuilder(summary(failure));
+        Throwable root = NestedExceptionUtils.getMostSpecificCause(failure);
+        if (root != failure) {
+            text.append(" (cause: ").append(summary(root)).append(')');
+        }
+        String described = WHITESPACE_RUNS.matcher(text).replaceAll(" ");
+        for (String secret : secrets) {
+            described = described.replace(secret, "[redacted]");
+        }
+        described = LONG_HEX.matcher(described).replaceAll("[hex]");
+        return described.length() <= MAX_DESCRIPTION ? described : described.substring(0, MAX_DESCRIPTION) + "…";
+    }
+
+    private static String summary(Throwable failure) {
+        String message = failure.getMessage();
+        return failure.getClass().getSimpleName() + (message == null || message.isBlank() ? "" : ": " + message);
     }
 
     private static OtpRateLimitedException locked(long retryAfterSeconds) {
