@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowLeft, ShoppingBasket } from "lucide-react";
 import { notFound } from "next/navigation";
+import { CartBar } from "@/components/cart/cart-bar";
 import { CatalogError } from "@/components/catalog-error";
 import { ProductCard } from "@/components/product-card";
 import { StoreNavigation } from "@/components/store-navigation";
@@ -44,7 +45,7 @@ export default async function CategoryPage({
   }
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-md px-4 pb-28 pt-5 sm:px-5">
+    <main className="mx-auto min-h-screen w-full max-w-md px-4 pb-44 pt-5 sm:px-5">
       <header className="flex items-center gap-3">
         <Link
           href="/"
@@ -82,6 +83,7 @@ export default async function CategoryPage({
           No products in this category just yet.
         </p>
       )}
+      <CartBar />
       <StoreNavigation />
     </main>
   );

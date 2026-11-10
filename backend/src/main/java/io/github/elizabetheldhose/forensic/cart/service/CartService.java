@@ -1,0 +1,160 @@
+package io.github.elizabetheldhose.forensic.cart.service;
+
+import io.github.elizabetheldhose.forensic.cart.config.CartProperties;
+import io.github.elizabetheldhose.forensic.cart.dto.CartDto;
+import io.github.elizabetheldhose.forensic.cart.dto.CartLineDto;
+import io.github.elizabetheldhose.forensic.cart.exception.CartItemNotFoundException;
+import io.github.elizabetheldhose.forensic.cart.exception.CartVersionConflictException;
+import io.github.elizabetheldhose.forensic.cart.exception.InvalidCartRequestException;
+import io.github.elizabetheldhose.forensic.cart.exception.OutOfStockException;
+import io.github.elizabetheldhose.forensic.cart.repository.CartRepository;
+import io.github.elizabetheldhose.forensic.cart.repository.CartRepository.CartRef;
+import io.github.elizabetheldhose.forensic.cart.repository.CartRepository.LineRow;
+import io.github.elizabetheldhose.forensic.cart.repository.CartRepository.ProductRow;
+import io.github.elizabetheldhose.forensic.cart.session.ShopperSessionService;
+import io.github.elizabetheldhose.forensic.cart.session.ShopperSessionService.NewSession;
+import io.github.elizabetheldhose.forensic.catalog.exception.ProductNotFoundException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * Guest cart rules. Every write runs in one transaction and locks rows in the order
+ * session → cart → cart_item (see {@link CartRepository}).
+ */
+@Service
+public class CartService {
+    private final CartRepository carts;
+    private final ShopperSessionService sessions;
+    private final BillCalculator billCalculator;
+    private final CartProperties properties;
+    private final Clock clock;
+
+    public CartService(CartRepository carts, ShopperSessionService sessions, BillCalculator billCalculator,
+                       CartProperties properties, Clock clock) {
+        this.carts = carts;
+        this.sessions = sessions;
+        this.billCalculator = billCalculator;
+        this.properties = properties;
+        this.clock = clock;
+    }
+
+    /** Result of a write; {@code newSession} is non-null when this write created the session. */
+    public record WriteResult(CartDto cart, NewSession newSession) {}
+
+    @Transactional(readOnly = true)
+    public CartDto getCart(Optional<Long> sessionId) {
+        return sessionId.flatMap(carts::findBySession)
+                .map(cart -> load(cart.id(), cart.version()))
+                .orElseGet(() -> CartDto.empty(billCalculator.empty()));
+    }
+
+    /**
+     * Adds {@code quantity} of a product, creating the session and cart on the first write.
+     * Stock is checked before the upsert (422 at zero stock); the upsert itself also refuses
+     * zero stock, so a concurrent stock change still ends in 422, never a constraint error.
+     */
+    @Transactional
+    public WriteResult addItem(Optional<Long> sessionId, String slug, int quantity) {
+        requireWithinCap(quantity);
+        ProductRow product = carts.findProduct(slug).filter(ProductRow::active)
+                .orElseThrow(() -> new ProductNotFoundException(slug));
+        if (product.stockQty() <= 0) {
+            throw outOfStock(slug);
+        }
+
+        NewSession created = null;
+        long sid;
+        if (sessionId.isPresent()) {
+            sid = sessionId.get();
+            sessions.touch(sid);
+        } else {
+            created = sessions.create();
+            sid = created.id();
+        }
+
+        // Lock order: cart row first (create-or-bump), then cart_item.
+        CartRef cart = carts.lockForIncrement(sid, clock.instant());
+        carts.upsertIncrement(cart.id(), product.id(), quantity, properties.maxQuantityPerLine(), clock.instant())
+                .orElseThrow(() -> outOfStock(slug));
+        return new WriteResult(load(cart.id(), cart.version()), created);
+    }
+
+    /**
+     * Sets a line's quantity under optimistic locking; 0 removes the line. Removing works even if
+     * the product has since become inactive, so shoppers can always clear unavailable lines.
+     */
+    @Transactional
+    public CartDto setQuantity(Optional<Long> sessionId, String slug, int quantity, long expectedVersion) {
+        requireWithinCap(quantity);
+        ProductRow product = carts.findProduct(slug).orElseThrow(() -> new ProductNotFoundException(slug));
+        if (quantity > 0) {
+            if (!product.active()) {
+                throw new ProductNotFoundException(slug);
+            }
+            if (product.stockQty() <= 0) {
+                throw outOfStock(slug);
+            }
+            if (quantity > product.stockQty()) {
+                throw new OutOfStockException("Only " + product.stockQty() + " of '" + slug + "' in stock.");
+            }
+        }
+
+        long sid = sessionId.orElseThrow(() -> new CartItemNotFoundException(slug));
+        CartRef cart = carts.findBySession(sid).orElseThrow(() -> new CartItemNotFoundException(slug));
+        sessions.touch(sid);
+
+        // Lock order: cart row first (conditional version bump), then cart_item.
+        if (!carts.bumpVersionIfMatches(cart.id(), expectedVersion, clock.instant())) {
+            throw new CartVersionConflictException(expectedVersion, carts.currentVersion(cart.id()));
+        }
+        boolean changed = quantity == 0
+                ? carts.deleteLine(cart.id(), product.id())
+                : carts.setQuantity(cart.id(), product.id(), quantity);
+        if (!changed) {
+            // Rolls back the version bump too.
+            throw new CartItemNotFoundException(slug);
+        }
+        return load(cart.id(), expectedVersion + 1);
+    }
+
+    @Transactional
+    public CartDto removeItem(Optional<Long> sessionId, String slug, long expectedVersion) {
+        return setQuantity(sessionId, slug, 0, expectedVersion);
+    }
+
+    private CartDto load(long cartId, long version) {
+        int cap = properties.maxQuantityPerLine();
+        List<LineRow> rows = carts.findLines(cartId);
+        List<CartLineDto> lines = rows.stream().map(row -> toLine(row, cap)).toList();
+        List<BillCalculator.PricedQuantity> billable = lines.stream()
+                .filter(CartLineDto::available)
+                .map(line -> new BillCalculator.PricedQuantity(line.unitPricePaise(), line.mrpPaise(),
+                        line.quantity()))
+                .toList();
+        int itemCount = billable.stream().mapToInt(BillCalculator.PricedQuantity::quantity).sum();
+        return new CartDto(lines, billCalculator.calculate(billable), itemCount, version);
+    }
+
+    private static CartLineDto toLine(LineRow row, int cap) {
+        boolean available = row.active() && row.stockQty() > 0;
+        return new CartLineDto(row.slug(), row.name(), row.unitLabel(), row.imageUrl(), row.quantity(),
+                row.pricePaise(), row.priceAtAddPaise(), row.pricePaise() != row.priceAtAddPaise(),
+                (long) row.pricePaise() * row.quantity(), row.mrpPaise(),
+                available ? Math.min(row.stockQty(), cap) : 0, available);
+    }
+
+    private void requireWithinCap(int quantity) {
+        if (quantity > properties.maxQuantityPerLine()) {
+            throw new InvalidCartRequestException(
+                    "quantity must be at most " + properties.maxQuantityPerLine() + ".");
+        }
+    }
+
+    private static OutOfStockException outOfStock(String slug) {
+        return new OutOfStockException("'" + slug + "' is out of stock.");
+    }
+}

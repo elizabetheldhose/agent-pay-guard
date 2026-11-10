@@ -7,6 +7,8 @@ import {
   Sparkles,
   UserRound,
 } from "lucide-react";
+import { AssistantFab } from "@/components/assistant-fab";
+import { CartBar } from "@/components/cart/cart-bar";
 import { CatalogError } from "@/components/catalog-error";
 import { ProductRail } from "@/components/product-rail";
 import { StoreNavigation } from "@/components/store-navigation";
@@ -23,7 +25,7 @@ export default async function HomePage() {
     productResult.status === "fulfilled" ? productResult.value.content : null;
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-md px-4 pb-28 pt-5 sm:px-5">
+    <main className="mx-auto min-h-screen w-full max-w-md px-4 pb-44 pt-5 sm:px-5">
       <header>
         <div className="flex items-center justify-between">
           <Link
@@ -180,13 +182,8 @@ export default async function HomePage() {
         )}
       </section>
 
-      <Link
-        href="/assistant"
-        aria-label="Try the Limely assistant"
-        className="fixed bottom-[88px] right-4 z-10 flex min-h-12 items-center gap-2 rounded-full bg-ink px-4 text-sm font-semibold text-white shadow-lg transition-transform hover:scale-[1.03] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink sm:right-[calc(50%-208px)]"
-      >
-        <Sparkles size={17} aria-hidden="true" /> Ask Limely
-      </Link>
+      <AssistantFab />
+      <CartBar />
       <StoreNavigation />
     </main>
   );

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Inter, Space_Grotesk } from "next/font/google";
+import { CartProvider } from "@/components/cart/cart-provider";
 import "./globals.css";
 
 const inter = Inter({
@@ -27,7 +28,9 @@ export default function RootLayout({
       lang="en"
       className={`${inter.variable} ${spaceGrotesk.variable} h-full antialiased`}
     >
-      <body className="min-h-full bg-ground text-ink">{children}</body>
+      <body className="min-h-full bg-ground text-ink">
+        <CartProvider>{children}</CartProvider>
+      </body>
     </html>
   );
 }

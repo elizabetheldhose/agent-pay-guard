@@ -27,6 +27,9 @@
         <asm.version>9.8</asm.version>
         <!-- ByteBuddy 1.17+ adds JDK 25 class-file instrumentation support -->
         <byte-buddy.version>1.17.5</byte-buddy.version>
+        <!-- 1.21.4+ negotiates a Docker API version accepted by Docker Engine 29+;
+             the Boot-managed 1.20.6 is rejected with HTTP 400 and cannot find Docker. -->
+        <testcontainers.version>1.21.4</testcontainers.version>
     </properties>
 
     <dependencyManagement>

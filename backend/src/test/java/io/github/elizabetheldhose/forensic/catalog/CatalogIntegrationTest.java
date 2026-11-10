@@ -31,7 +31,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.jpa.hibernate.ddl-auto=validate"
 })
 @AutoConfigureMockMvc
-@Testcontainers(disabledWithoutDocker = true)
+// Fails (rather than skips) when Docker is unavailable, so a green build always means these ran.
+@Testcontainers
 class CatalogIntegrationTest {
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
