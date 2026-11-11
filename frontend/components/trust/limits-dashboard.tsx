@@ -5,13 +5,16 @@ import Link from "next/link";
 import { BadgeCheck, Bot, Check, Plus, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { formatPaise } from "@/lib/api";
+import { RecentPayments } from "@/components/trust/recent-payments";
 import {
+  ACTIVE_PAYMENT_STATES,
   approveAttempt,
   declineAttempt,
   LEDGER_LABELS,
   listAgents,
   listLedger,
   listMandates,
+  listPayments,
   listPending,
   registerAgent,
   revokeAgent,
@@ -22,6 +25,7 @@ import {
   type LedgerEntry,
   type LedgerVerification,
   type Mandate,
+  type Payment,
   type PendingAttempt,
 } from "@/lib/trust";
 
@@ -34,9 +38,25 @@ interface Data {
   mandates: Mandate[];
   agents: Agent[];
   pending: PendingAttempt[];
+  payments: Payment[];
   ledger: LedgerEntry[];
   verification: LedgerVerification;
 }
+
+async function fetchData(): Promise<Data> {
+  const [mandates, agents, pending, payments, ledger, verification] = await Promise.all([
+    listMandates(),
+    listAgents(),
+    listPending(),
+    listPayments(),
+    listLedger(10),
+    verifyLedger(),
+  ]);
+  return { mandates, agents, pending, payments, ledger, verification };
+}
+
+/** Changes whenever a payment appears or moves to another state. */
+const paymentsKey = (payments: Payment[]) => payments.map((p) => `${p.attemptId}:${p.executionState}`).join("|");
 
 function message(error: unknown) {
   return error instanceof TrustRequestError ? error.message : "Something went wrong. Please try again.";
@@ -58,14 +78,7 @@ export function LimitsDashboard() {
 
   const load = useCallback(async () => {
     try {
-      const [mandates, agents, pending, ledger, verification] = await Promise.all([
-        listMandates(),
-        listAgents(),
-        listPending(),
-        listLedger(8),
-        verifyLedger(),
-      ]);
-      setData({ mandates, agents, pending, ledger, verification });
+      setData(await fetchData());
       setLoadError(null);
     } catch (error) {
       setLoadError(message(error));
@@ -75,9 +88,9 @@ export function LimitsDashboard() {
   useEffect(() => {
     if (status !== "signedIn") return;
     let cancelled = false;
-    Promise.all([listMandates(), listAgents(), listPending(), listLedger(8), verifyLedger()])
-      .then(([mandates, agents, pending, ledger, verification]) => {
-        if (!cancelled) setData({ mandates, agents, pending, ledger, verification });
+    fetchData()
+      .then((fresh) => {
+        if (!cancelled) setData(fresh);
       })
       .catch((error: unknown) => {
         if (!cancelled) setLoadError(message(error));
@@ -86,6 +99,26 @@ export function LimitsDashboard() {
       cancelled = true;
     };
   }, [status]);
+
+  // Live payment statuses. While a payment is still being worked on, look every 2 s; otherwise every
+  // 8 s, in case an agent started a new one. Only the cheap payments list is fetched; when any payment
+  // changed state, everything is reloaded so the weekly bar and the ledger move with it
+  // (a failed payment gives its budget back).
+  const currentKey = data ? paymentsKey(data.payments) : null;
+  const anyActive = data ? data.payments.some((p) => ACTIVE_PAYMENT_STATES.has(p.executionState)) : false;
+  useEffect(() => {
+    if (status !== "signedIn" || currentKey === null) return;
+    const timer = window.setInterval(
+      () => {
+        if (document.hidden) return;
+        listPayments()
+          .then((fresh) => (paymentsKey(fresh) !== currentKey ? load() : undefined))
+          .catch(() => undefined);
+      },
+      anyActive ? 2000 : 8000,
+    );
+    return () => window.clearInterval(timer);
+  }, [status, currentKey, anyActive, load]);
 
   if (status !== "signedIn") {
     return (
@@ -161,6 +194,8 @@ export function LimitsDashboard() {
           </details>
         )}
       </section>
+
+      {data.payments.length > 0 && <RecentPayments payments={data.payments} />}
 
       <AgentsSection agents={data.agents} onChange={load} />
       <LedgerSection entries={data.ledger} verification={data.verification} />

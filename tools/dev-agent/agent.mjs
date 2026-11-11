@@ -12,6 +12,13 @@
 //   node agent.mjs attempt  --name helper --mandate <uuid> [--snapshot <uuid>|last] [--amount <paise>]
 //   node agent.mjs replay   --name helper            resend the last attempt: same nonce, new Idempotency-Key
 //   node agent.mjs resend   --name helper            resend the last attempt with the SAME Idempotency-Key
+//   node agent.mjs status   <attemptId|last> --name helper [--watch]   gate decision + payment progress
+//   node agent.mjs fault    <MODE> [--sticky]        make the FAKE payment processor misbehave (dev only)
+//   node agent.mjs fault    clear | show             remove / show the current fault
+//   node agent.mjs charges                           what the fake processor actually charged (dev only)
+//
+// Fault MODEs: DECLINE, TIMEOUT_NO_CHARGE, CHARGE_THEN_TIMEOUT, ERROR_500_AFTER_CHARGE,
+//              ERROR_500_NO_CHARGE, SLOW. One-shot unless --sticky.
 //
 // Backend URL: LIMELY_API (default http://localhost:8080).
 
@@ -95,6 +102,29 @@ async function post(path, headers, body) {
   return { status: response.status, json };
 }
 
+async function request(method, path, headers, body) {
+  let response;
+  try {
+    response = await fetch(`${API}${path}`, {
+      method,
+      headers: { Accept: "application/json", ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (error) {
+    fail(`could not reach ${API}: ${error.message}`);
+  }
+  const text = await response.text();
+  let json;
+  try { json = JSON.parse(text); } catch { json = text; }
+  return { status: response.status, json };
+}
+
+const TERMINAL = new Set(["SUCCEEDED", "FAILED", "MANUAL_REVIEW", "CANCELLED"]);
+const FAULT_MODES = ["DECLINE", "TIMEOUT_NO_CHARGE", "CHARGE_THEN_TIMEOUT", "ERROR_500_AFTER_CHARGE", "ERROR_500_NO_CHARGE", "SLOW"];
+const statusCanonical = (id, ts) => `limely-attempt-status-v1
+attemptId=${id}
+timestamp=${ts}`;
+
 // The exact canonical strings the backend verifies (see AuthorizationGate / SnapshotService).
 const snapshotCanonical = (n, ts) => `limely-snapshot-request-v1\nnonce=${n}\ntimestamp=${ts}`;
 const attemptCanonical = (a) =>
@@ -116,9 +146,12 @@ async function sendAttempt(agent, name, body, signature, idempotencyKey) {
     "X-Signature": signature,
   }, body);
   const state = loadState(name);
-  save(stateFile(name), { ...state, lastAttempt: { body, signature, idempotencyKey } });
+  save(stateFile(name), { ...state, lastAttempt: { body, signature, idempotencyKey }, ...(json?.attemptId ? { lastAttemptId: json.attemptId } : {}) });
   console.log(`HTTP ${status}`);
   console.log(JSON.stringify(json, null, 2));
+  if (json?.state === "APPROVED") console.log(`
+Approved: payment starts within a second. Follow it with:
+  node agent.mjs status last --name ${name} --watch`);
 }
 
 const commands = {
@@ -180,6 +213,59 @@ const commands = {
     await sendAttempt(agent, name, body, signText(agent, attemptCanonical(body)), `dev-${randomUUID()}`);
   },
 
+  async status(opts) {
+    const name = nameOf(opts);
+    const agent = load(name);
+    const given = opts._[1];
+    const id = !given || given === "last" ? loadState(name).lastAttemptId : given;
+    if (!id) fail("no attempt yet. Run: node agent.mjs attempt ... (or pass an attempt id)");
+    const watch = Boolean(opts.watch);
+    const deadline = Date.now() + 150_000;
+    let previous = "";
+    for (;;) {
+      const ts = now();
+      const { status, json } = await request("GET", `/api/trust/agent/attempts/${id}`, {
+        "X-Agent-Id": requireAgentId(agent, name),
+        "X-Signature": signText(agent, statusCanonical(id, ts)),
+        "X-Timestamp": String(ts),
+      });
+      if (status !== 200) fail(`HTTP ${status}: ${typeof json === "string" ? json : JSON.stringify(json)}`);
+      const line = `${json.state}${json.executionState ? ` / ${json.executionState}` : ""}`;
+      if (!watch) {
+        console.log(JSON.stringify(json, null, 2));
+        return;
+      }
+      if (line !== previous) console.log(`${new Date().toLocaleTimeString()}  ${line}`);
+      previous = line;
+      if (json.state !== "APPROVED" || TERMINAL.has(json.executionState)) return;
+      if (Date.now() > deadline) fail("still not finished after 2.5 minutes");
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  },
+
+  async fault(opts) {
+    const what = (opts._[1] ?? "show").toUpperCase();
+    let result;
+    if (what === "SHOW") result = await request("GET", "/fake-processor/faults", {});
+    else if (what === "CLEAR" || what === "NONE") result = await request("DELETE", "/fake-processor/faults", {});
+    else if (FAULT_MODES.includes(what)) result = await request("POST", "/fake-processor/faults", {}, { mode: what, sticky: Boolean(opts.sticky) });
+    else fail(`unknown fault '${opts._[1]}'. Use one of: ${FAULT_MODES.join(", ")}, clear, show`);
+    if (result.status === 404 || result.status === 500) fail("the fake processor is not available (it only exists under the dev profile)");
+    console.log(`HTTP ${result.status}`);
+    console.log(JSON.stringify(result.json));
+    if (result.status === 200 && result.json.mode !== "NONE") {
+      console.log(result.json.sticky ? "Sticky: every charge misbehaves until you run: fault clear" : "One-shot: only the next charge request misbehaves.");
+    }
+  },
+
+  async charges() {
+    const { status, json } = await request("GET", "/fake-processor/charges", {});
+    if (status !== 200) fail("the fake processor is not available (it only exists under the dev profile)");
+    if (json.length === 0) return console.log("The processor holds no charges.");
+    for (const c of json) console.log(`${c.key}  ${c.status.padEnd(9)} ₹${(c.amountPaise / 100).toFixed(2)}  sent ${c.requestCount}x`);
+    console.log(`${json.filter((c) => c.status === "SUCCEEDED").length} charge(s) held.`);
+  },
+
   async replay(opts) {
     const name = nameOf(opts);
     const last = loadState(name).lastAttempt ?? fail("no attempt to replay yet");
@@ -198,7 +284,7 @@ const commands = {
 const opts = args(process.argv.slice(2));
 const command = commands[opts._[0]];
 if (!command) {
-  console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 18).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+  console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 24).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(opts._[0] ? 1 : 0);
 }
 await command(opts);

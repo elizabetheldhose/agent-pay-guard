@@ -41,7 +41,11 @@ class AgentRevocationTest extends TrustTestSupport {
         assertDecision(objectMapper.readTree(after.body()), "REJECTED", "SIGNATURE");
         assertThat(snapshotRaw(agent, nonce(), nowSeconds()).statusCode()).isEqualTo(401);
         assertThat(userGet(user, "/api/trust/mandates").get(0).get("status").asText()).isEqualTo("REVOKED");
-        assertThat(spent(mandateId)).isEqualTo(ONE_ITEM_TOTAL);
+        // The approved payment had not started (the executor is off in tests), so revoking the agent
+        // cancelled it and returned its budget. Started payments are covered by PaymentCancellationTest.
+        assertThat(spent(mandateId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT execution_state FROM payment_attempt WHERE state = 'APPROVED'",
+                String.class)).isEqualTo("CANCELLED");
     }
 
     @Test

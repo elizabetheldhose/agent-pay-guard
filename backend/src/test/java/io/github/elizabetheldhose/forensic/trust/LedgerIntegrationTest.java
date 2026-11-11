@@ -23,6 +23,7 @@ class LedgerIntegrationTest extends TrustTestSupport {
         addItem(user.token(), "carrot", 1);
         decide(agent, attemptFor(mandateId, snapshot(agent)));
         decide(agent, attemptFor(mandateId, snapshot(agent)).withAmount(1));
+        // Revoking also cancels the approved payment that had not started: one more ledger entry.
         userPost(user, "/api/trust/mandates/" + mandateId + "/revoke", 200);
     }
 
@@ -31,10 +32,11 @@ class LedgerIntegrationTest extends TrustTestSupport {
         JsonNode verify = userGet(user, "/api/trust/ledger/verify");
 
         assertThat(verify.get("valid").asBoolean()).isTrue();
-        assertThat(verify.get("entries").asLong()).isEqualTo(5);
+        assertThat(verify.get("entries").asLong()).isEqualTo(6);
         assertThat(verify.get("firstBrokenSeq").isNull()).isTrue();
         assertThat(jdbc.queryForList("SELECT type FROM ledger_entry ORDER BY seq", String.class)).containsExactly(
-                "AGENT_REGISTERED", "MANDATE_CREATED", "ATTEMPT_DECIDED", "ATTEMPT_DECIDED", "MANDATE_REVOKED");
+                "AGENT_REGISTERED", "MANDATE_CREATED", "ATTEMPT_DECIDED", "ATTEMPT_DECIDED", "MANDATE_REVOKED",
+                "PAYMENT_CANCELLED");
     }
 
     @Test
@@ -43,7 +45,7 @@ class LedgerIntegrationTest extends TrustTestSupport {
         registerAgent(other, "Other helper");
 
         assertThat(userGet(other, "/api/trust/ledger/verify").get("entries").asLong()).isEqualTo(1);
-        assertThat(userGet(user, "/api/trust/ledger/verify").get("entries").asLong()).isEqualTo(5);
+        assertThat(userGet(user, "/api/trust/ledger/verify").get("entries").asLong()).isEqualTo(6);
         assertThat(userGet(other, "/api/trust/ledger").get(0).get("seq").asLong()).isEqualTo(1);
     }
 
@@ -69,12 +71,12 @@ class LedgerIntegrationTest extends TrustTestSupport {
 
     @Test
     void removedLastEntryIsDetected() throws Exception {
-        withAppendOnlyTriggerDisabled(() -> jdbc.update("DELETE FROM ledger_entry WHERE seq = 5"));
+        withAppendOnlyTriggerDisabled(() -> jdbc.update("DELETE FROM ledger_entry WHERE seq = 6"));
 
         JsonNode verify = userGet(user, "/api/trust/ledger/verify");
 
         assertThat(verify.get("valid").asBoolean()).isFalse();
-        assertThat(verify.get("firstBrokenSeq").asLong()).isEqualTo(5);
+        assertThat(verify.get("firstBrokenSeq").asLong()).isEqualTo(6);
     }
 
     @Test
@@ -84,7 +86,7 @@ class LedgerIntegrationTest extends TrustTestSupport {
             assertThatThrownBy(() -> jdbc.execute(sql)).as(sql).isInstanceOf(DataAccessException.class).rootCause()
                     .hasMessageContaining("append-only");
         }
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger_entry", Long.class)).isEqualTo(5);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger_entry", Long.class)).isEqualTo(6);
     }
 
     @Test

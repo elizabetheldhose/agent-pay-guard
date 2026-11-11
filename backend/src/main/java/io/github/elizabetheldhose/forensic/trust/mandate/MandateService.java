@@ -12,6 +12,7 @@ import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.WeekDto;
 import io.github.elizabetheldhose.forensic.trust.ledger.LedgerService;
 import io.github.elizabetheldhose.forensic.trust.mandate.MandateRepository.MandateRow;
 import io.github.elizabetheldhose.forensic.trust.mandate.MandateRepository.NewMandate;
+import io.github.elizabetheldhose.forensic.trust.payment.PaymentCancellationService;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -49,14 +50,16 @@ public class MandateService {
     private final MandateRepository mandates;
     private final AgentService agents;
     private final LedgerService ledger;
+    private final PaymentCancellationService cancellations;
     private final NamedParameterJdbcTemplate jdbc;
     private final Clock clock;
 
     public MandateService(MandateRepository mandates, AgentService agents, LedgerService ledger,
-                          NamedParameterJdbcTemplate jdbc, Clock clock) {
+                          PaymentCancellationService cancellations, NamedParameterJdbcTemplate jdbc, Clock clock) {
         this.mandates = mandates;
         this.agents = agents;
         this.ledger = ledger;
+        this.cancellations = cancellations;
         this.jdbc = jdbc;
         this.clock = clock;
     }
@@ -139,10 +142,15 @@ public class MandateService {
                     existing.effectiveStatus(now).toLowerCase() + ".");
         }
         MandateRow row = mandates.find(mandateId).orElseThrow();
+        // Payments approved under these limits that have not started yet are cancelled in this same
+        // transaction (their budget goes back). All locks first, then the ledger entries.
+        List<PaymentCancellationService.Cancelled> cancelled =
+                cancellations.cancelPendingForMandate(mandateId, "MANDATE_REVOKED");
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("mandateId", mandateId.toString());
         payload.put("revokedAt", row.revokedAt().toString());
         ledger.append(userId, "MANDATE_REVOKED", payload);
+        cancellations.record(cancelled);
         return toDto(row, now);
     }
 

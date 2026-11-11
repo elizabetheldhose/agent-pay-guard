@@ -21,10 +21,14 @@ import java.util.stream.Collectors;
  * Mandates and their weekly spend rows, in plain SQL so locks are explicit.
  *
  * <p><strong>Trust lock order.</strong> Every trust transaction takes locks in this order and
- * never the other way round: {@code agent_key} (mandate creation only) → {@code payment_attempt}
- * (user approve/decline only) → {@code mandate} (FOR SHARE in the gate, row lock on revoke) →
- * {@code cart_snapshot} → {@code mandate_period} → {@code ledger_head}. No trust path locks
- * {@code app_user} or a cart, so the sign-in and cart lock orders are unaffected.</p>
+ * never the other way round: {@code agent_key} (mandate creation and agent revoke) →
+ * {@code mandate} (FOR SHARE in the gate, row lock on revoke) → {@code payment_attempt} +
+ * {@code payment_outbox} (together, one statement: user approve/decline, the payment executor, and
+ * cancelling PENDING payments on revoke) → {@code cart_snapshot} → {@code mandate_period} →
+ * {@code ledger_head}. The payment executor takes no mandate lock, and the user approve path
+ * reaches the mandate only for a NEEDS_USER attempt, which a revoke does not lock, so neither can
+ * close a cycle. No trust path locks {@code app_user} or a cart, so the sign-in and cart lock
+ * orders are unaffected.</p>
  *
  * <p>Arrays are passed as comma-joined text and split in SQL. Category slugs and seller ids are
  * validated before they get here and never contain commas.</p>
@@ -185,6 +189,24 @@ public class MandateRepository {
                         .addValue("amount", amountPaise), Long.class);
         if (spent == null) {
             throw new IllegalStateException("Locked mandate period vanished.");
+        }
+        return spent;
+    }
+
+    /**
+     * Returns a reservation to the week it was made in (a declined or cancelled payment). Locks that
+     * week's period row for the rest of the transaction; never goes below zero.
+     */
+    public long release(UUID mandateId, LocalDate periodStart, long amountPaise) {
+        Long spent = jdbc.queryForObject("""
+                        UPDATE mandate_period SET spent_paise = spent_paise - :amount
+                        WHERE mandate_id = :mandateId AND period_start = :periodStart
+                        RETURNING spent_paise
+                        """,
+                new MapSqlParameterSource("mandateId", mandateId).addValue("periodStart", periodStart)
+                        .addValue("amount", amountPaise), Long.class);
+        if (spent == null) {
+            throw new IllegalStateException("The week a payment reserved budget in has no period row.");
         }
         return spent;
     }

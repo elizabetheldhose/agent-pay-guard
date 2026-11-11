@@ -2,6 +2,7 @@ package io.github.elizabetheldhose.forensic.support;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.elizabetheldhose.forensic.trust.payment.ProcessorCircuitBreaker;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,6 +13,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -47,8 +49,17 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "spring.jpa.hibernate.ddl-auto=validate",
         "limely.auth.otp-secret=" + TestAuthConfig.OTP_SECRET,
         // Tests call TrustHousekeeping directly; no background run may race them.
-        "limely.trust.housekeeping.enabled=false"
+        "limely.trust.housekeeping.enabled=false",
+        // Same for the payment executor: tests call pollOnce() themselves.
+        "limely.payments.executor.enabled=false",
+        // The executor talks to the built-in fake processor over real HTTP, on this application's own port.
+        "limely.payments.processor.base-url=http://localhost:${local.server.port}/fake-processor",
+        // Short client timeout so the timeout faults stay fast; the fake stalls longer than that.
+        "limely.payments.processor.read-timeout=1s",
+        "limely.fake-processor.stall=2500ms",
+        "limely.fake-processor.slow=300ms"
 })
+@ActiveProfiles("test")
 @AutoConfigureMockMvc
 @Import(TestAuthConfig.class)
 public abstract class IntegrationTestSupport {
@@ -74,6 +85,8 @@ public abstract class IntegrationTestSupport {
     @Autowired protected StringRedisTemplate redis;
     @Autowired protected CapturingOtpSender otpSender;
     @Autowired protected MutableClock clock;
+    @Autowired protected TestCrashHook crashHook;
+    @Autowired protected ProcessorCircuitBreaker circuitBreaker;
     @LocalServerPort protected int port;
 
     protected final HttpClient http = HttpClient.newBuilder()
@@ -87,16 +100,20 @@ public abstract class IntegrationTestSupport {
     @BeforeEach
     void resetState() {
         clock.reset();
+        crashHook.reset();
+        circuitBreaker.reset();
         // ledger_entry refuses TRUNCATE; the reset (and only the reset) lifts that for one statement.
         jdbc.execute("ALTER TABLE ledger_entry DISABLE TRIGGER ledger_entry_no_truncate");
         try {
-            jdbc.execute("TRUNCATE ledger_entry, ledger_head, used_nonce, payment_attempt, cart_snapshot_line, "
+            jdbc.execute("TRUNCATE ledger_entry, ledger_head, used_nonce, payment_outbox, payment_attempt, cart_snapshot_line, "
                     + "cart_snapshot, mandate_period, mandate, agent_key, "
                     + "cart_item, cart, shopper_session, user_address, app_user, product, category, seller "
                     + "RESTART IDENTITY CASCADE");
         } finally {
             jdbc.execute("ALTER TABLE ledger_entry ENABLE TRIGGER ledger_entry_no_truncate");
         }
+        jdbc.execute("TRUNCATE fake_processor.charge");
+        jdbc.execute("UPDATE fake_processor.fault SET mode = 'NONE', sticky = FALSE");
         redis.execute((org.springframework.data.redis.core.RedisCallback<Object>) connection -> {
             connection.serverCommands().flushDb();
             return null;

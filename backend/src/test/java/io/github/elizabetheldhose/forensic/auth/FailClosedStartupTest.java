@@ -62,6 +62,8 @@ class FailClosedStartupTest {
                 "--aws.s3.bucket-name=test-bucket",
                 "--spring.jpa.hibernate.ddl-auto=validate",
                 "--spring.main.banner-mode=off",
+                "--limely.payments.processor.base-url=http://localhost:9/unused",
+                "--limely.payments.executor.enabled=false",
                 "--limely.auth.otp-secret=" + secret));
         SpringApplicationBuilder builder = withSender
                 ? new SpringApplicationBuilder(FraudForensicApplication.class, TestAuthConfig.class)

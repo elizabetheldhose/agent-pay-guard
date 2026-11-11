@@ -28,6 +28,13 @@ public class TestAuthConfig {
         return new MutableClock();
     }
 
+    /** Lets a test kill the executor after the processor answered and before the result is saved. */
+    @Bean
+    @Primary
+    public TestCrashHook testCrashHook() {
+        return new TestCrashHook();
+    }
+
     @Bean
     public MockMvcBuilderCustomizer defaultOrigin() {
         return builder -> builder.defaultRequest(MockMvcRequestBuilders.get("/").header("Origin", ALLOWED_ORIGIN));

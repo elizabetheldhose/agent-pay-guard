@@ -71,7 +71,7 @@ Rules, all enforced server-side:
 
 ## InstantTrust: agent payment authorization
 
-InstantTrust lets an AI shopping agent pay **only** within limits the user approved. In this version nothing is actually paid: an approved attempt just stays `APPROVED`, and its amount is reserved against the week's budget. All money is integer paise, and every decision is made on the server.
+InstantTrust lets an AI shopping agent pay **only** within limits the user approved. An approved attempt reserves its amount against the week's budget and is then paid exactly once by the payment executor (see [Payment execution](#payment-execution)). All money is integer paise, and every decision is made on the server.
 
 **Pieces** (package `trust`, migration `V4__trust_core.sql`):
 
@@ -104,7 +104,7 @@ InstantTrust lets an AI shopping agent pay **only** within limits the user appro
   - It deletes `used_nonce` rows older than `limely.trust.nonce-retention` (default 10 minutes). That's safe because a replay of a nonce first used at time S passes the 2-minute timestamp check only until S + 4 minutes. Startup fails if the retention is set below 4 minutes.
   - Tests set `limely.trust.housekeeping.enabled=false` and call the job directly.
 
-**Lock order** (documented in `MandateRepository`): `agent_key` → `payment_attempt` → `mandate` (FOR SHARE in the gate) → `cart_snapshot` → `mandate_period` → `ledger_head`. No trust path locks `app_user` or a cart.
+**Lock order** (documented in `MandateRepository`): `agent_key` → `mandate` (FOR SHARE in the gate, row lock on revoke) → `payment_attempt` + `payment_outbox` (locked together, one statement) → `cart_snapshot` → `mandate_period` → `ledger_head`. No trust path locks `app_user` or a cart.
 
 **Endpoints.** These use the session cookie and the Origin check:
 
@@ -116,10 +116,62 @@ InstantTrust lets an AI shopping agent pay **only** within limits the user appro
 - `POST /api/trust/mandates/{id}/revoke`
 - `GET /api/trust/attempts?state=NEEDS_USER`
 - `POST /api/trust/attempts/{id}/approve|decline`
+- `GET /api/trust/payments?limit=20`: recent approved attempts and what happened to the money
 - `GET /api/trust/ledger`
 - `GET /api/trust/ledger/verify`
 
-The agent endpoints are `POST /api/trust/cart-snapshots` and `POST /api/trust/attempts`, with the headers `X-Agent-Id`, `X-Signature` and `Idempotency-Key`. For manual testing, use the dev agent in `tools/dev-agent/` (see its README).
+The agent endpoints are `POST /api/trust/cart-snapshots` and `POST /api/trust/attempts`, with the headers `X-Agent-Id`, `X-Signature` and `Idempotency-Key`, and `GET /api/trust/agent/attempts/{id}` (headers `X-Agent-Id`, `X-Signature`, `X-Timestamp`; the agent signs `limely-attempt-status-v1\nattemptId=<uuid>\ntimestamp=<unix seconds>`; it shows the gate decision and the payment's progress). For manual testing, use the dev agent in `tools/dev-agent/` (see its README).
+
+## Payment execution
+
+An `APPROVED` attempt is charged **exactly once** against a payment processor, through an outbox (package `trust.payment`, migration `V6__payment_execution.sql`). There is no LLM and no order fulfilment here, only money moving safely.
+
+**Two separate states.** `payment_attempt.state` stays the gate's decision (`APPROVED` forever), so the one-payment-per-snapshot index, check 5 and the idempotent replay answer are unchanged. What happens to the money lives in `execution_state`:
+
+```
+PENDING -> EXECUTING -> SUCCEEDED | FAILED | UNKNOWN
+UNKNOWN -> SUCCEEDED | FAILED (status query) | MANUAL_REVIEW (after max-tries)
+PENDING -> CANCELLED (the mandate or agent was revoked before the charge started)
+```
+
+**Outbox.** In the same transaction that makes an attempt `APPROVED` (the gate, and the user approving a `NEEDS_USER` attempt), the attempt gets `execution_state = PENDING` and `reserved_period_start` (the IST week whose budget was reserved), and a `payment_outbox` row is written with a `processor_key` (UUID). The key is generated once and never changes (a trigger enforces it). A deferred trigger refuses to commit an `APPROVED` attempt without these.
+
+**Executor** (`PaymentExecutor`, scheduled every 500 ms; tests call `pollOnce()`):
+
+1. **Claim**, one payment per short transaction: `SELECT ... FOR UPDATE SKIP LOCKED`, set a lease and a fresh `lease_token`, mark it `EXECUTING`, ledger `PAYMENT_EXECUTING`, **commit**. Two executors can never claim the same row.
+2. **Call the processor over HTTP** with the `processor_key` and a 5 s client timeout, with no database transaction open.
+3. **Save the result** in a new transaction, only if the caller still holds the `lease_token`:
+   - success: `SUCCEEDED`;
+   - an explicit decline: `FAILED`, and the reserved amount is released **into `reserved_period_start`**, the week it was reserved in, even if the calendar has moved on;
+   - timeout, 5xx or connection error: `UNKNOWN` (never `FAILED`), the reservation is kept, and a status query is scheduled with exponential backoff.
+
+**Recovery.** A row that is still leased after the lease expired (the executor died, e.g. after a successful charge and before saving) is treated exactly like `UNKNOWN`: the executor asks the processor about the key. `SUCCEEDED` becomes `SUCCEEDED`, `DECLINED` becomes `FAILED` plus release, and `NOT_FOUND` means the charge never happened, so it is re-sent with the **same** key (the processor can never charge one key twice). After `max-tries` unresolved rounds the payment goes to `MANUAL_REVIEW` and **keeps its reservation**: money is never released on a guess.
+
+**Circuit breaker.** After 5 consecutive timeouts/5xx, new charges pause for 30 s (status queries continue; a re-send after `NOT_FOUND` waits for the breaker without counting a try). It is in memory, per instance.
+
+**Revoking cancels what has not started.** Revoking a mandate or an agent cancels its `PENDING` payments in the same transaction: `CANCELLED`, the reservation returned to `reserved_period_start`, outbox `DONE`, ledger `PAYMENT_CANCELLED`. `EXECUTING` and `UNKNOWN` payments are never cancelled, because a charge may already exist at the processor.
+
+**Ledger entries:** `PAYMENT_EXECUTING`, `PAYMENT_SUCCEEDED`, `PAYMENT_FAILED`, `PAYMENT_UNKNOWN`, `PAYMENT_RECONCILED` (a payment that was `UNKNOWN` reached its answer; the payload says the result and whether it was found by `QUERY` or a `RESEND`), `PAYMENT_MANUAL_REVIEW`, `PAYMENT_CANCELLED`.
+
+**Configuration** (`limely.payments.*`, all in `application.properties`):
+
+| Property | Default | |
+| --- | --- | --- |
+| `processor.base-url` | none, **required** | `LIMELY_PAYMENTS_PROCESSOR_BASE_URL`. The application refuses to start without it, in every profile. |
+| `processor.connect-timeout` / `read-timeout` | 2s / 5s | |
+| `executor.enabled` | true | tests switch it off and call `pollOnce()` |
+| `executor.lease-duration` | 30s | how long a claimed payment belongs to its executor |
+| `executor.max-tries` | 8 | unresolved rounds before `MANUAL_REVIEW` |
+| `executor.backoff-base` / `backoff-cap` | 1s / 60s | delay doubles every unresolved round |
+| `executor.breaker-threshold` / `breaker-open-for` | 5 / 30s | |
+
+**The fake processor** (package `fakeprocessor`) exists **only under the `dev` and `test` profiles**: under any other profile it has no beans and no endpoints, and the application still needs a real `processor.base-url` to start. The dev profile points the URL at the built-in fake. The executor reaches it only over HTTP, never by a Java call; its tables are in their own schema `fake_processor` (own Flyway history).
+
+- `POST /fake-processor/charges {key, amountPaise, currency}` and `GET /fake-processor/charges/{key}`. The key is unique: a repeated key returns the stored result and never charges twice.
+- `POST /fake-processor/faults {mode, sticky}`, `DELETE ...`, `GET ...`. Modes: `DECLINE`, `TIMEOUT_NO_CHARGE`, `CHARGE_THEN_TIMEOUT` (charge, then stall past the client timeout), `ERROR_500_AFTER_CHARGE`, `ERROR_500_NO_CHARGE`, `SLOW`. One-shot unless `sticky`.
+- A test-only crash hook (`PaymentCrashHook`) throws after a successful charge and before the result is saved, to simulate the executor dying at the worst moment.
+
+**Deploying.** Set `LIMELY_PAYMENTS_PROCESSOR_BASE_URL` for the real processor. Nothing in this repository talks to a real one yet.
 
 ## Known limitations
 

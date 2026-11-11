@@ -31,7 +31,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "aws.opensearch.endpoint=https://localhost",
         "aws.s3.bucket-name=test-bucket",
         "spring.jpa.hibernate.ddl-auto=validate",
-        "limely.auth.otp-secret=" + TestAuthConfig.OTP_SECRET
+        "limely.auth.otp-secret=" + TestAuthConfig.OTP_SECRET,
+        // Payments need a processor URL to start; this test never pays anything.
+        "limely.payments.processor.base-url=http://localhost:9/unused",
+        "limely.payments.executor.enabled=false"
 })
 @AutoConfigureMockMvc
 // The app needs an OtpSender bean to start (fail closed); tests use the capturing fake.

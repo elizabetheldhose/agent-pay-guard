@@ -13,6 +13,7 @@ import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.AttemptResponse;
 import io.github.elizabetheldhose.forensic.trust.ledger.LedgerService;
 import io.github.elizabetheldhose.forensic.trust.mandate.MandateRepository;
 import io.github.elizabetheldhose.forensic.trust.mandate.MandateRepository.MandateRow;
+import io.github.elizabetheldhose.forensic.trust.payment.PaymentOutbox;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -60,15 +61,17 @@ public class AuthorizationGate {
     private final MandateRepository mandates;
     private final LimitChecks limits;
     private final LedgerService ledger;
+    private final PaymentOutbox payments;
     private final Clock clock;
 
     public AuthorizationGate(AgentRequestAuth auth, AttemptRepository attempts, MandateRepository mandates,
-                             LimitChecks limits, LedgerService ledger, Clock clock) {
+                             LimitChecks limits, LedgerService ledger, PaymentOutbox payments, Clock clock) {
         this.auth = auth;
         this.attempts = attempts;
         this.mandates = mandates;
         this.limits = limits;
         this.ledger = ledger;
+        this.payments = payments;
         this.clock = clock;
     }
 
@@ -189,6 +192,9 @@ public class AuthorizationGate {
         }
 
         mandates.reserve(mandate.id(), passed.week(), r.amountPaise());
+        // Queue the payment in the SAME transaction as the reservation, remembering which week it was
+        // reserved in so a release always returns the budget there.
+        payments.enqueue(attemptId, passed.week(), now);
         return decide(attemptId, agent, mandateId, passed.snapshot().id(), r.amountPaise(), payloadHash,
                 "APPROVED", null, null, log, now);
     }

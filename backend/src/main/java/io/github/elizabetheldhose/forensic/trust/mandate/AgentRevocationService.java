@@ -5,6 +5,7 @@ import io.github.elizabetheldhose.forensic.trust.agent.AgentService;
 import io.github.elizabetheldhose.forensic.trust.agent.AgentService.Agent;
 import io.github.elizabetheldhose.forensic.trust.crypto.UtcMicros;
 import io.github.elizabetheldhose.forensic.trust.ledger.LedgerService;
+import io.github.elizabetheldhose.forensic.trust.payment.PaymentCancellationService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,7 +21,8 @@ import java.util.UUID;
  * ACTIVE mandate of the agent is revoked in the same transaction, so approving a waiting
  * NEEDS_USER attempt of that agent also fails (check 4).
  *
- * <p>Lock order: agent_key (UPDATE) → mandate (UPDATE) → ledger_head. A gate run that already
+ * <p>Lock order: agent_key (UPDATE) → mandate (UPDATE) → payment_attempt + payment_outbox →
+ * mandate_period → ledger_head. A gate run that already
  * holds a mandate FOR SHARE finishes first; one that starts later sees the mandate REVOKED.</p>
  */
 @Service
@@ -28,12 +30,15 @@ public class AgentRevocationService {
     private final AgentService agents;
     private final MandateRepository mandates;
     private final LedgerService ledger;
+    private final PaymentCancellationService cancellations;
     private final Clock clock;
 
-    public AgentRevocationService(AgentService agents, MandateRepository mandates, LedgerService ledger, Clock clock) {
+    public AgentRevocationService(AgentService agents, MandateRepository mandates, LedgerService ledger,
+                                  PaymentCancellationService cancellations, Clock clock) {
         this.agents = agents;
         this.mandates = mandates;
         this.ledger = ledger;
+        this.cancellations = cancellations;
         this.clock = clock;
     }
 
@@ -46,6 +51,10 @@ public class AgentRevocationService {
                     : TrustProblem.notFound("Agent");
         });
         List<UUID> revokedMandates = mandates.revokeAllForAgent(agentId, now);
+        // Approved payments of this agent that have not started are cancelled in this transaction.
+        // EXECUTING and UNKNOWN ones are never cancelled. All locks first, then the ledger entries.
+        List<PaymentCancellationService.Cancelled> cancelled =
+                cancellations.cancelPendingForAgent(agentId, "AGENT_REVOKED");
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("agentId", agentId.toString());
@@ -59,6 +68,7 @@ public class AgentRevocationService {
             mandatePayload.put("revokedAt", now.toString());
             ledger.append(userId, "MANDATE_REVOKED", mandatePayload);
         }
+        cancellations.record(cancelled);
         return agent;
     }
 }

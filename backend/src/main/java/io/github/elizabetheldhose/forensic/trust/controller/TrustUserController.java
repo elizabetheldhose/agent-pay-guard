@@ -14,7 +14,9 @@ import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.LedgerEntryDto;
 import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.LedgerVerifyDto;
 import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.MandateDto;
 import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.MandateRequest;
+import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.PaymentDto;
 import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.PendingAttemptDto;
+import io.github.elizabetheldhose.forensic.trust.payment.PaymentQueryService;
 import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.RegisterAgentRequest;
 import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.SellerDto;
 import io.github.elizabetheldhose.forensic.trust.ledger.LedgerService;
@@ -50,17 +52,20 @@ public class TrustUserController {
     private final MandateService mandates;
     private final AttemptApprovalService approvals;
     private final LedgerService ledger;
+    private final PaymentQueryService payments;
     private final JdbcTemplate jdbc;
 
     public TrustUserController(ShopperSessionService sessions, AgentService agents,
                                AgentRevocationService agentRevocation, MandateService mandates,
-                               AttemptApprovalService approvals, LedgerService ledger, JdbcTemplate jdbc) {
+                               AttemptApprovalService approvals, LedgerService ledger, PaymentQueryService payments,
+                               JdbcTemplate jdbc) {
         this.sessions = sessions;
         this.agents = agents;
         this.agentRevocation = agentRevocation;
         this.mandates = mandates;
         this.approvals = approvals;
         this.ledger = ledger;
+        this.payments = payments;
         this.jdbc = jdbc;
     }
 
@@ -130,6 +135,15 @@ public class TrustUserController {
     @PostMapping("/attempts/{id}/decline")
     public ResponseEntity<AttemptResponse> decline(@PathVariable UUID id, HttpServletRequest request) {
         return ok(approvals.decline(userId(request), id));
+    }
+
+    // ---- Payments ----------------------------------------------------------------------------
+
+    /** The user's recent approved attempts and what happened to the money (paying, paid, failed...). */
+    @GetMapping("/payments")
+    public ResponseEntity<List<PaymentDto>> payments(@RequestParam(defaultValue = "20") int limit,
+                                                     HttpServletRequest request) {
+        return ok(payments.recent(userId(request), Math.max(1, Math.min(limit, 50))));
     }
 
     // ---- Ledger ------------------------------------------------------------------------------

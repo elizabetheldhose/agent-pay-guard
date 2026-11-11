@@ -1,0 +1,118 @@
+package io.github.elizabetheldhose.forensic.trust.payment;
+
+import io.github.elizabetheldhose.forensic.trust.crypto.UtcMicros;
+import io.github.elizabetheldhose.forensic.trust.mandate.MandateRepository;
+import io.github.elizabetheldhose.forensic.trust.payment.PaymentClaimService.Job;
+import io.github.elizabetheldhose.forensic.trust.payment.PaymentRepository.PaymentRow;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * Step 3 of the executor: save what the processor said, in one short transaction, never while the
+ * processor is being called. The result is applied only if the caller still holds the lease
+ * ({@code lease_token}) and the payment is still EXECUTING or UNKNOWN; otherwise another executor
+ * owns the row now and this stale result is dropped.
+ *
+ * <p>A decline releases the reserved amount to {@code reserved_period_start}, the week it was
+ * reserved in, in the same transaction. Lock order: attempt+outbox → mandate_period → ledger head.</p>
+ */
+@Service
+public class PaymentResultService {
+    private final PaymentRepository payments;
+    private final MandateRepository mandates;
+    private final PaymentLedger ledger;
+    private final PaymentProperties properties;
+    private final Clock clock;
+
+    public PaymentResultService(PaymentRepository payments, MandateRepository mandates, PaymentLedger ledger,
+                                PaymentProperties properties, Clock clock) {
+        this.payments = payments;
+        this.mandates = mandates;
+        this.ledger = ledger;
+        this.properties = properties;
+        this.clock = clock;
+    }
+
+    /** @return false if the result was stale and dropped */
+    @Transactional
+    public boolean apply(Job job, PaymentResolution resolution) {
+        Instant now = UtcMicros.truncate(clock.instant());
+        Optional<PaymentRow> locked = payments.lock(job.attemptId());
+        if (locked.isEmpty()) {
+            return false;
+        }
+        PaymentRow row = locked.get();
+        boolean mine = "PENDING".equals(row.outboxStatus()) && job.leaseToken().equals(row.leaseToken())
+                && ("EXECUTING".equals(row.executionState()) || "UNKNOWN".equals(row.executionState()));
+        if (!mine) {
+            return false;
+        }
+        String from = row.executionState();
+        boolean wasUnknown = "UNKNOWN".equals(from);
+        String via = resolution.via().name();
+
+        switch (resolution.kind()) {
+            case SUCCEEDED -> {
+                payments.finish(row.attemptId(), "SUCCEEDED", now, null);
+                if (wasUnknown) {
+                    ledger.append("PAYMENT_RECONCILED", row, from, "SUCCEEDED",
+                            Map.of("result", "SUCCEEDED", "via", via, "releasedPaise", 0L));
+                } else {
+                    ledger.append("PAYMENT_SUCCEEDED", row, from, "SUCCEEDED", Map.of("via", via));
+                }
+            }
+            case DECLINED -> {
+                payments.finish(row.attemptId(), "FAILED", now, "declined by the processor");
+                mandates.release(row.mandateId(), row.reservedPeriodStart(), row.amountPaise());
+                Map<String, Object> extra = new LinkedHashMap<>();
+                extra.put("via", via);
+                extra.put("releasedPaise", row.amountPaise());
+                if (wasUnknown) {
+                    extra.put("result", "FAILED");
+                    ledger.append("PAYMENT_RECONCILED", row, from, "FAILED", extra);
+                } else {
+                    ledger.append("PAYMENT_FAILED", row, from, "FAILED", extra);
+                }
+            }
+            case DEFERRED -> {
+                payments.defer(row.attemptId(), now.plusSeconds(1));
+            }
+            case UNRESOLVED -> unresolved(row, resolution, from, now);
+        }
+        return true;
+    }
+
+    private void unresolved(PaymentRow row, PaymentResolution resolution, String from, Instant now) {
+        int tries = row.tries() + 1;
+        String error = resolution.detail();
+        if ("EXECUTING".equals(from)) {
+            ledger.append("PAYMENT_UNKNOWN", row, from, "UNKNOWN", Map.of("cause", String.valueOf(error), "tries", tries));
+        }
+        if (tries >= properties.executor().maxTries()) {
+            // Still no answer after the last try. The reservation stays: a person decides, and the
+            // budget is never released on a guess.
+            payments.finish(row.attemptId(), "MANUAL_REVIEW", null, error, tries);
+            ledger.append("PAYMENT_MANUAL_REVIEW", row, "UNKNOWN", "MANUAL_REVIEW",
+                    Map.of("tries", tries, "lastError", String.valueOf(error)));
+            return;
+        }
+        payments.retryLater(row.attemptId(), "UNKNOWN", tries, now.plus(backoff(tries)), error);
+    }
+
+    /** base * 2^(tries-1), at most the cap. */
+    Duration backoff(int tries) {
+        PaymentProperties.Executor executor = properties.executor();
+        Duration delay = executor.backoffBase();
+        for (int i = 1; i < tries && delay.compareTo(executor.backoffCap()) < 0; i++) {
+            delay = delay.multipliedBy(2);
+        }
+        return delay.compareTo(executor.backoffCap()) > 0 ? executor.backoffCap() : delay;
+    }
+}

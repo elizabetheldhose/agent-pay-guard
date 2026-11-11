@@ -8,6 +8,7 @@ import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.AttemptResponse;
 import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.PendingAttemptDto;
 import io.github.elizabetheldhose.forensic.trust.ledger.LedgerService;
 import io.github.elizabetheldhose.forensic.trust.mandate.MandateRepository;
+import io.github.elizabetheldhose.forensic.trust.payment.PaymentOutbox;
 import io.github.elizabetheldhose.forensic.trust.snapshot.SnapshotRepository;
 import io.github.elizabetheldhose.forensic.trust.snapshot.SnapshotService;
 import org.springframework.stereotype.Service;
@@ -34,16 +35,19 @@ public class AttemptApprovalService {
     private final LimitChecks limits;
     private final AuthorizationGate gate;
     private final LedgerService ledger;
+    private final PaymentOutbox payments;
     private final Clock clock;
 
     public AttemptApprovalService(AttemptRepository attempts, SnapshotRepository snapshots, MandateRepository mandates,
-                                  LimitChecks limits, AuthorizationGate gate, LedgerService ledger, Clock clock) {
+                                  LimitChecks limits, AuthorizationGate gate, LedgerService ledger,
+                                  PaymentOutbox payments, Clock clock) {
         this.attempts = attempts;
         this.snapshots = snapshots;
         this.mandates = mandates;
         this.limits = limits;
         this.gate = gate;
         this.ledger = ledger;
+        this.payments = payments;
         this.clock = clock;
     }
 
@@ -107,6 +111,7 @@ public class AttemptApprovalService {
         String reason;
         if (outcome.ok()) {
             mandates.reserve(attempt.mandateId(), outcome.passed().week(), attempt.amountPaise());
+            payments.enqueue(attempt.id(), outcome.passed().week(), now);
             state = "APPROVED";
             reason = "Approved by you.";
         } else {

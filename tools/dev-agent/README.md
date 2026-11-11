@@ -43,6 +43,35 @@ Start PostgreSQL and Redis (`docker compose up -d`), the backend (`.\run-backend
    A payment left in **Needs your OK** for 24 hours shows as **Expired** and can't be approved any more.
 9. **Check the ledger.** The Limits page shows **Chain verified**. You can also call `GET /api/trust/ledger/verify` directly.
 
+10. **Watch an approved payment get paid.** An `APPROVED` attempt is now charged by the backend within a second:
+   ```
+   node tools/dev-agent/agent.mjs status last --name helper --watch
+   node tools/dev-agent/agent.mjs charges
+   ```
+   `status` shows the gate decision and the payment's progress (`PENDING`, `EXECUTING`, `UNKNOWN`, `SUCCEEDED`, `FAILED`, `MANUAL_REVIEW` or `CANCELLED`). `charges` lists what the fake processor really charged and how many times each key was sent. The Limits page shows the same under **Recent payments**.
+11. **Make the processor misbehave.** The fake processor only exists under the dev profile. Pick a mode, then run `snapshot` and `attempt` again:
+   ```
+   node tools/dev-agent/agent.mjs fault <MODE> [--sticky]     # one-shot unless --sticky
+   node tools/dev-agent/agent.mjs fault clear
+   ```
+   | Mode | What you should see |
+   | --- | --- |
+   | `DECLINE` | `FAILED`; the weekly bar on the Limits page goes back down (the budget is returned) |
+   | `CHARGE_THEN_TIMEOUT` | `EXECUTING`, then `UNKNOWN` after about 5 s ("Checking with the bank…"), then `SUCCEEDED`; `charges` shows exactly 1 charge, sent 1x |
+   | `TIMEOUT_NO_CHARGE` | `UNKNOWN`, then the charge is sent again with the same key, then `SUCCEEDED` |
+   | `ERROR_500_AFTER_CHARGE` | `UNKNOWN`, found by a status query, then `SUCCEEDED`; 1 charge |
+   | `ERROR_500_NO_CHARGE` | `UNKNOWN`, re-sent with the same key, then `SUCCEEDED`; 1 charge |
+   | `SLOW` | a 2 s delay, then `SUCCEEDED` |
+
+   With `fault ERROR_500_NO_CHARGE --sticky`, the payment retries with growing delays and after 8 tries ends as **Needs review**, keeping its reservation. Run `fault clear` afterwards.
+12. **Kill the backend in the middle of a payment.** This must still end with exactly one charge.
+   1. `node tools/dev-agent/agent.mjs fault CHARGE_THEN_TIMEOUT`
+   2. `snapshot`, then `attempt`. The processor stores the charge at once and then stalls for 7 s, so the backend is waiting for it. Within the next **4 seconds** (while `status last` still says `EXECUTING`), stop the backend (Ctrl+C or kill the process).
+   3. Start it again (`.\run-backend.ps1`).
+   4. `node tools/dev-agent/agent.mjs status last --name helper --watch`. The payment stays `EXECUTING` until its 30 s lease runs out, then the backend asks the processor about its key and ends `SUCCEEDED`.
+   5. `node tools/dev-agent/agent.mjs charges` shows **one** charge for it, sent **1x**. Nothing was charged twice, and nothing was lost.
+13. **Revoke before it starts.** Revoking a mandate or an agent cancels payments that have not started yet (the page shows **Cancelled (budget returned)**), but never one that is already `EXECUTING` or `UNKNOWN`.
+
 Options: `attempt --amount <paise>` sends a wrong amount (expect `PRICE_MISMATCH`), and `--snapshot <id> --hash <hash>` targets an older snapshot.
 
 ## What gets signed

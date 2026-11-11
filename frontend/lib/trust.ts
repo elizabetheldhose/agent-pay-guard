@@ -94,6 +94,30 @@ export interface AttemptDecision {
   remainingThisWeekPaise: number | null;
 }
 
+/**
+ * What happened to the money of an approved attempt. PENDING and EXECUTING are "Paying…";
+ * UNKNOWN means the processor has not answered yet and the backend is asking again.
+ */
+export type ExecutionState =
+  | "PENDING"
+  | "EXECUTING"
+  | "SUCCEEDED"
+  | "FAILED"
+  | "UNKNOWN"
+  | "MANUAL_REVIEW"
+  | "CANCELLED";
+
+export interface Payment {
+  attemptId: string;
+  agentName: string;
+  amountPaise: number;
+  executionState: ExecutionState;
+  /** The week (Monday, IST) whose budget was reserved; FAILED and CANCELLED return it there. */
+  reservedPeriodStart: string;
+  createdAt: string;
+  executedAt: string | null;
+}
+
 export interface LedgerEntry {
   seq: number;
   type: string;
@@ -167,6 +191,7 @@ export const listPending = () => trustRequest<PendingAttempt[]>("/attempts?state
 export const approveAttempt = (id: string) => post<AttemptDecision>(`/attempts/${encodeURIComponent(id)}/approve`);
 export const declineAttempt = (id: string) => post<AttemptDecision>(`/attempts/${encodeURIComponent(id)}/decline`);
 
+export const listPayments = (limit = 20) => trustRequest<Payment[]>(`/payments?limit=${limit}`);
 export const listLedger = (limit = 10) => trustRequest<LedgerEntry[]>(`/ledger?limit=${limit}`);
 export const verifyLedger = () => trustRequest<LedgerVerification>("/ledger/verify");
 
@@ -187,4 +212,18 @@ export const LEDGER_LABELS: Record<string, string> = {
   ATTEMPT_USER_APPROVED: "You approved a payment",
   ATTEMPT_USER_DECLINED: "You declined a payment",
   ATTEMPT_EXPIRED: "Payment request expired",
+  PAYMENT_EXECUTING: "Payment started",
+  PAYMENT_SUCCEEDED: "Payment succeeded",
+  PAYMENT_FAILED: "Payment failed, budget returned",
+  PAYMENT_UNKNOWN: "Payment status unknown, checking",
+  PAYMENT_RECONCILED: "Payment checked with the bank",
+  PAYMENT_MANUAL_REVIEW: "Payment needs review",
+  PAYMENT_CANCELLED: "Payment cancelled, budget returned",
 };
+
+/** Payments the backend is still working on; the Limits page keeps refreshing while any exist. */
+export const ACTIVE_PAYMENT_STATES: ReadonlySet<ExecutionState> = new Set<ExecutionState>([
+  "PENDING",
+  "EXECUTING",
+  "UNKNOWN",
+]);

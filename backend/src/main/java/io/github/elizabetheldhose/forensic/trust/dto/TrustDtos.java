@@ -64,6 +64,20 @@ public final class TrustDtos {
                                     String state, boolean expired, String failedCheck, String reason,
                                     List<SnapshotLineDto> lines, Instant createdAt, Instant expiresAt) {}
 
+    // ---- Payments --------------------------------------------------------------------------
+
+    /**
+     * An APPROVED attempt and what happened to the money. {@code executionState} is PENDING,
+     * EXECUTING, UNKNOWN, SUCCEEDED, FAILED, MANUAL_REVIEW or CANCELLED. {@code reservedPeriodStart}
+     * is the week whose budget was reserved (and is returned to on FAILED or CANCELLED).
+     */
+    public record PaymentDto(UUID attemptId, String agentName, long amountPaise, String executionState,
+                             LocalDate reservedPeriodStart, Instant createdAt, Instant executedAt) {}
+
+    /** What an agent sees about one of its own attempts: the gate decision plus the payment's progress. */
+    public record AgentAttemptStatusDto(UUID attemptId, String state, String executionState, String failedCheck,
+                                        String reason) {}
+
     // ---- Ledger ----------------------------------------------------------------------------
 
     public record LedgerEntryDto(long seq, String type, String payloadJson, String hash, Instant createdAt) {}
