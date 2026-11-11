@@ -137,6 +137,59 @@ public class CartService {
         return setQuantity(shopper, slug, 0, expectedVersion);
     }
 
+    // ---- Server-side callers acting for a signed-in user (the Limely Assistant's tool layer) ----
+    // No browser session is involved; the same repository statements and lock order are used.
+
+    @Transactional(readOnly = true)
+    public CartDto getCartForUser(long userId) {
+        return carts.findByUser(userId).map(cart -> load(cart.id(), cart.version()))
+                .orElseGet(() -> CartDto.empty(billCalculator.empty()));
+    }
+
+    /** Adds {@code quantity} to the user's cart (creating it on first use). */
+    @Transactional
+    public CartDto addItemForUser(long userId, String slug, int quantity) {
+        requireWithinCap(quantity);
+        ProductRow product = carts.findProduct(slug).filter(ProductRow::active)
+                .orElseThrow(() -> new ProductNotFoundException(slug));
+        if (product.stockQty() <= 0) {
+            throw outOfStock(slug);
+        }
+        CartRef cart = carts.lockForIncrementByUser(userId, clock.instant());
+        carts.upsertIncrement(cart.id(), product.id(), quantity, properties.maxQuantityPerLine(), clock.instant())
+                .orElseThrow(() -> outOfStock(slug));
+        return load(cart.id(), cart.version());
+    }
+
+    /** Sets a line to exactly {@code quantity} (0 removes it), creating the line if needed. */
+    @Transactional
+    public CartDto setQuantityForUser(long userId, String slug, int quantity) {
+        requireWithinCap(quantity);
+        ProductRow product = carts.findProduct(slug).orElseThrow(() -> new ProductNotFoundException(slug));
+        if (quantity > 0) {
+            if (!product.active()) {
+                throw new ProductNotFoundException(slug);
+            }
+            if (quantity > product.stockQty()) {
+                throw new OutOfStockException(product.stockQty() <= 0 ? "'" + slug + "' is out of stock."
+                        : "Only " + product.stockQty() + " of '" + slug + "' in stock.");
+            }
+        }
+        CartRef cart = carts.lockForIncrementByUser(userId, clock.instant());
+        boolean exists = carts.findLines(cart.id()).stream().anyMatch(line -> line.slug().equals(slug));
+        if (quantity == 0) {
+            if (!exists || !carts.deleteLine(cart.id(), product.id())) {
+                throw new CartItemNotFoundException(slug);
+            }
+        } else if (exists) {
+            carts.setQuantity(cart.id(), product.id(), quantity);
+        } else {
+            carts.upsertIncrement(cart.id(), product.id(), quantity, properties.maxQuantityPerLine(), clock.instant())
+                    .orElseThrow(() -> outOfStock(slug));
+        }
+        return load(cart.id(), cart.version());
+    }
+
     private CartDto load(long cartId, long version) {
         int cap = properties.maxQuantityPerLine();
         List<LineRow> rows = carts.findLines(cartId);

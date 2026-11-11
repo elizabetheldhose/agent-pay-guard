@@ -168,7 +168,7 @@ public class TrustUserController {
 
     private static AgentDto toDto(Agent agent) {
         return new AgentDto(agent.agentId(), agent.name(), agent.status(),
-                Hashing.hex(Hashing.sha256(agent.publicKey())), agent.createdAt(), agent.revokedAt());
+                Hashing.hex(Hashing.sha256(agent.publicKey())), agent.createdAt(), agent.revokedAt(), agent.managed());
     }
 
     private static <T> ResponseEntity<T> ok(T body) {

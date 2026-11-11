@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { BadgeCheck, Bot, Check, Plus, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { BadgeCheck, Bot, Check, Plus, ShieldAlert, ShieldCheck, Sparkles, X } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { formatPaise } from "@/lib/api";
+import { enableAssistant, AssistantRequestError } from "@/lib/assistant";
 import { RecentPayments } from "@/components/trust/recent-payments";
 import {
   ACTIVE_PAYMENT_STATES,
@@ -165,7 +167,7 @@ export function LimitsDashboard() {
         </div>
         {live.length === 0 && (
           <p className="mt-2 text-sm leading-6 text-muted">
-            No agent can pay for you right now. Connect an agent below, then approve its limits.
+            No agent can pay for you right now. Turn on Limely Assistant or connect a custom agent below, then approve its limits.
           </p>
         )}
         <ul className="mt-4 space-y-3">
@@ -196,6 +198,8 @@ export function LimitsDashboard() {
       </section>
 
       {data.payments.length > 0 && <RecentPayments payments={data.payments} />}
+
+      <AssistantCard agents={data.agents} mandates={data.mandates} />
 
       <AgentsSection agents={data.agents} onChange={load} />
       <LedgerSection entries={data.ledger} verification={data.verification} />
@@ -371,6 +375,54 @@ function NeedsYourOk({ pending, onChange }: { pending: PendingAttempt[]; onChang
   );
 }
 
+function AssistantCard({ agents, mandates }: { agents: Agent[]; mandates: Mandate[] }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const managed = agents.find((a) => a.managed && a.status === "ACTIVE");
+  const hasLimits = managed ? mandates.some((m) => m.agentId === managed.agentId && m.status === "ACTIVE") : false;
+
+  async function turnOn() {
+    setBusy(true);
+    setError(null);
+    try {
+      const agent = await enableAssistant();
+      router.push(`/limits/new?agent=${encodeURIComponent(agent.agentId)}`);
+    } catch (e) {
+      setError(e instanceof AssistantRequestError ? e.message : message(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="assistant-heading" className="rounded-[28px] bg-lime p-6 text-ink">
+      <h2 id="assistant-heading" className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em]">
+        <Sparkles size={15} aria-hidden="true" /> Limely Assistant
+      </h2>
+      <p className="mt-3 font-heading text-2xl font-bold tracking-tight">
+        {managed && hasLimits ? "Your assistant is on." : "Let Limely shop for you."}
+      </p>
+      <p className="mt-2 text-sm leading-6">
+        {managed && hasLimits
+          ? "It can only spend within the limits above, and every payment is checked by InstantTrust."
+          : "Turn it on, then approve a weekly budget and categories. It can never spend outside them."}
+      </p>
+      {managed && hasLimits ? (
+        <Link href="/assistant" className={`${pillButton} mt-4 w-full bg-ink text-white`}>Open assistant</Link>
+      ) : managed ? (
+        <Link href={`/limits/new?agent=${managed.agentId}`} className={`${pillButton} mt-4 w-full bg-ink text-white`}>
+          Approve limits for the assistant
+        </Link>
+      ) : (
+        <button type="button" disabled={busy} onClick={() => void turnOn()} className={`${pillButton} mt-4 w-full bg-ink text-white`}>
+          {busy ? "Turning on…" : "Turn on Limely Assistant"}
+        </button>
+      )}
+      {error && <p role="alert" className="mt-2 text-sm font-medium text-red-800">{error}</p>}
+    </section>
+  );
+}
+
 function AgentsSection({ agents, onChange }: { agents: Agent[]; onChange: () => Promise<void> }) {
   const [name, setName] = useState("");
   const [publicKey, setPublicKey] = useState("");
@@ -412,7 +464,7 @@ function AgentsSection({ agents, onChange }: { agents: Agent[]; onChange: () => 
         </ul>
       )}
       <form onSubmit={(e) => void connect(e)} className="mt-4 space-y-3" noValidate>
-        <p className="text-sm font-semibold text-ink">Connect an agent</p>
+        <p className="text-sm font-semibold text-ink">Developer: connect a custom agent</p>
         <p className="text-sm leading-6 text-muted">
           Paste the agent’s public key. Its private key never leaves the agent; Limely only checks its signatures.
         </p>
@@ -438,7 +490,7 @@ function AgentsSection({ agents, onChange }: { agents: Agent[]; onChange: () => 
           />
         </label>
         <button type="submit" disabled={busy} className={`${pillButton} bg-ink text-white`}>
-          {busy ? "Connecting…" : "Connect agent"}
+          {busy ? "Connecting…" : "Connect custom agent"}
         </button>
         {error && <p role="alert" className="text-sm font-medium text-red-800">{error}</p>}
         {connected && (
@@ -476,6 +528,9 @@ function AgentRow({ agent, onChange }: { agent: Agent; onChange: () => Promise<v
         <div className="min-w-0">
           <p className="font-semibold text-ink">
             {agent.name}
+            {agent.managed && (
+              <span className="ml-2 rounded-full bg-lime-tint px-2 py-0.5 text-xs font-bold text-success">Limely Assistant</span>
+            )}
             {revoked && <span className="ml-2 text-xs font-bold text-muted">Revoked</span>}
           </p>
           <p className="break-all text-xs text-muted">ID {agent.agentId}</p>

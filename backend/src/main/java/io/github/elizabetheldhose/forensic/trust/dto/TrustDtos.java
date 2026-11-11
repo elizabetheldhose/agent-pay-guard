@@ -17,7 +17,7 @@ public final class TrustDtos {
     public record RegisterAgentRequest(String name, String publicKey) {}
 
     public record AgentDto(UUID agentId, String name, String status, String publicKeySha256, Instant createdAt,
-                           Instant revokedAt) {}
+                           Instant revokedAt, boolean managed) {}
 
     public record SellerDto(long id, String name, boolean verified) {}
 

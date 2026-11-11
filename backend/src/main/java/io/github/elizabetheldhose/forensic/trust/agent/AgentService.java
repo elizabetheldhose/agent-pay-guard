@@ -39,7 +39,7 @@ public class AgentService {
     }
 
     public record Agent(UUID agentId, long userId, String name, byte[] publicKey, String status, Instant createdAt,
-                        Instant revokedAt) {
+                        Instant revokedAt, boolean managed) {
         public boolean active() {
             return "ACTIVE".equals(status);
         }
@@ -49,9 +49,9 @@ public class AgentService {
             rs.getLong("user_id"), rs.getString("name"), rs.getBytes("public_key"), rs.getString("status"),
             rs.getObject("created_at", OffsetDateTime.class).toInstant(),
             Optional.ofNullable(rs.getObject("revoked_at", OffsetDateTime.class)).map(OffsetDateTime::toInstant)
-                    .orElse(null));
+                    .orElse(null), rs.getBoolean("managed"));
 
-    private static final String COLUMNS = "agent_id, user_id, name, public_key, status, created_at, revoked_at";
+    private static final String COLUMNS = "agent_id, user_id, name, public_key, status, created_at, revoked_at, managed";
 
     /**
      * Marks one of the user's ACTIVE agents REVOKED (row lock until commit).
@@ -70,6 +70,12 @@ public class AgentService {
 
     @Transactional
     public Agent register(long userId, String rawName, String publicKeyBase64) {
+        return register(userId, rawName, publicKeyBase64, false);
+    }
+
+    /** {@code managed}: the server holds this agent's key (the Limely Assistant). */
+    @Transactional
+    public Agent register(long userId, String rawName, String publicKeyBase64, boolean managed) {
         String name = rawName == null ? "" : rawName.strip();
         if (name.isEmpty() || name.length() > 60) {
             throw TrustProblem.badRequest("name must be 1 to 60 characters.");
@@ -81,12 +87,12 @@ public class AgentService {
                 "publicKey must be a base64 Ed25519 public key (X.509 SubjectPublicKeyInfo DER, 44 bytes)."));
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         Optional<Agent> created = jdbc.query("""
-                        INSERT INTO agent_key (user_id, name, public_key, status, created_at)
-                        VALUES (:userId, :name, :key, 'ACTIVE', :now)
+                        INSERT INTO agent_key (user_id, name, public_key, status, created_at, managed)
+                        VALUES (:userId, :name, :key, 'ACTIVE', :now, :managed)
                         ON CONFLICT (public_key) DO NOTHING
                         RETURNING\s""" + COLUMNS,
                 new MapSqlParameterSource("userId", userId).addValue("name", name).addValue("key", key)
-                        .addValue("now", now.atOffset(ZoneOffset.UTC)), AGENT).stream().findFirst();
+                        .addValue("managed", managed).addValue("now", now.atOffset(ZoneOffset.UTC)), AGENT).stream().findFirst();
         Agent agent = created.orElseThrow(() -> TrustProblem.conflict("agent_key_exists",
                 "This public key is already registered. Generate a new key pair for a new agent."));
 
@@ -94,6 +100,9 @@ public class AgentService {
         payload.put("agentId", agent.agentId().toString());
         payload.put("name", agent.name());
         payload.put("publicKeySha256", Hashing.hex(Hashing.sha256(key)));
+        if (managed) {
+            payload.put("managed", true);
+        }
         ledger.append(userId, "AGENT_REGISTERED", payload);
         return agent;
     }

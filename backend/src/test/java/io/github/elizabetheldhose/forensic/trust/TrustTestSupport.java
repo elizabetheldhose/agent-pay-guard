@@ -41,6 +41,11 @@ public abstract class TrustTestSupport extends IntegrationTestSupport {
         }
     }
 
+    /** A handle for an agent whose key the server holds (the assistant): only the id is known to the test. */
+    protected static TestAgent serverHeldAgent(UUID id) {
+        return new TestAgent(id, null);
+    }
+
     protected record Snapshot(String id, String hash, long total) {}
 
     protected record User(String token, long id) {}

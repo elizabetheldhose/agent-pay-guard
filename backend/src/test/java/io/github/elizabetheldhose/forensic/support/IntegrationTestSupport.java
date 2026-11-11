@@ -57,13 +57,21 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         // Short client timeout so the timeout faults stay fast; the fake stalls longer than that.
         "limely.payments.processor.read-timeout=1s",
         "limely.fake-processor.stall=2500ms",
-        "limely.fake-processor.slow=300ms"
+        "limely.fake-processor.slow=300ms",
+        // Limely Assistant: on, with a fixed test key; the reconciler is driven by the tests, and the assistant
+        // reaches the gate over real HTTP on this application's own port, like any agent.
+        "limely.assistant.enabled=true",
+        "limely.assistant.agent-key-encryption-key=" + IntegrationTestSupport.AGENT_KEY_B64,
+        "limely.assistant.reconciler-enabled=false",
+        "limely.assistant.gate-base-url=http://localhost:${local.server.port}"
 })
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @Import(TestAuthConfig.class)
 public abstract class IntegrationTestSupport {
     public static final String COOKIE = "limely_sid";
+    /** Base64 of 32 bytes: the test key that encrypts managed agent private keys. */
+    public static final String AGENT_KEY_B64 = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
     public static final String ORIGIN = TestAuthConfig.ALLOWED_ORIGIN;
     private static final Pattern COOKIE_VALUE = Pattern.compile("limely_sid=([^;]*)");
 

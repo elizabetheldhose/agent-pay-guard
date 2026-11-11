@@ -9,6 +9,8 @@ export interface Agent {
   publicKeySha256: string;
   createdAt: string;
   revokedAt: string | null;
+  /** True for the built-in Limely Assistant agent (absent on older backends). */
+  managed?: boolean;
 }
 
 export interface Seller {

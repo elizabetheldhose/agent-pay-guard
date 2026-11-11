@@ -82,7 +82,9 @@ export function MandateForm() {
         if (cancelled) return;
         const active = loadedAgents.filter((a) => a.status === "ACTIVE");
         setAgents(active);
-        setAgentId(active[0]?.agentId ?? "");
+        // /limits/new?agent=<id> (from "Turn on Limely Assistant") pre-selects that agent.
+        const wanted = new URLSearchParams(window.location.search).get("agent");
+        setAgentId(active.find((a) => a.agentId === wanted)?.agentId ?? active[0]?.agentId ?? "");
         setCategories(loadedCategories);
         setSellers(loadedSellers);
         // Sellers Limely has verified are trusted by default; anyone else needs the user's OK.

@@ -173,6 +173,66 @@ PENDING -> CANCELLED (the mandate or agent was revoked before the charge started
 
 **Deploying.** Set `LIMELY_PAYMENTS_PROCESSOR_BASE_URL` for the real processor. Nothing in this repository talks to a real one yet.
 
+## Limely Assistant (AI shopping assistant runtime)
+
+The assistant is an agent like any other: it signs requests with an Ed25519 key and goes through the same
+authorization gate over HTTP. What is new is that the server holds the key (a *managed* agent) and runs a
+loop that asks a model for tool calls. In this version the model is **scripted** (`ScriptedLlmClient`); a
+Bedrock client plugs in later by implementing `LlmClient`, with no other change.
+
+**Turn on** (`POST /api/assistant/enable`): creates an Ed25519 key pair, registers the public key in
+`agent_key` (`managed = true`), and stores the private key encrypted (AES-256-GCM, agent id as AAD) in
+`agent_private_key`. The user then approves limits for it through the normal mandate flow. The private key
+is decrypted only inside `ManagedAgentSigner.sign`, never logged, never returned by an endpoint, and never
+placed in a prompt or tool result (`AssistantSecretsTest` scans responses, events, ledger, logs and prompts).
+
+**Configuration**
+
+| Setting | Meaning |
+| --- | --- |
+| `limely.assistant.enabled` | Off by default; on in the dev profile. |
+| `LIMELY_AGENT_KEY_ENCRYPTION_KEY` | **Required when enabled** (startup fails without it): base64 of 32 random bytes, `openssl rand -base64 32`. |
+| `limely.assistant.max-tool-calls` / `max-duration` | 15 tool calls / 90 s per task. |
+| `limely.assistant.tasks-per-hour` | 10 tasks per user per hour. |
+| `limely.assistant.pricing.*` | Model prices in USD per million tokens; `inr-per-usd` is display only. Cost is stored as micro-USD. |
+| `limely.assistant.dev-demo` | Enables `POST /api/assistant/tasks/dev-demo` (the scripted demo). Dev only. |
+
+> **Production uses a KMS.** An environment variable holds the key-encryption key only so the feature works
+> in development. In production, wrap the key with a KMS (for example AWS KMS envelope encryption: keep a
+> data key per agent encrypted by a KMS key, decrypt it in `AgentKeyCipher`), restrict `kms:Decrypt` to this
+> service, and rotate the key (`agent_private_key.key_version` is there for that).
+
+**Trust model.** A task has a `TaskScope` (mode, requested items, allowed categories, `maxTotalPaise`)
+produced by the INTENT step *before any product data is read*, validated in code (categories must be a
+subset of the mandate's; the total at most the lesser of this week's remaining budget and the per-order
+limit), stored once, and immutable (a database trigger refuses edits). The tool layer is plain code that
+enforces it; the model only asks:
+
+- add/raise a line in a category outside the scope: **rejected** (`REJECTED_BY_SCOPE`, `TOOL_REJECTED` in the ledger);
+- in scope but neither requested, a usual item, nor already in the cart: **not added**, recorded as a
+  pending addition the user must approve or decline (`SKIPPED` + `PENDING_ADDITION`);
+- lines that were in the cart before the task started can never be lowered below their quantity or removed;
+- `request_payment()` takes no arguments: code takes a server snapshot, refuses a total above `maxTotalPaise`,
+  signs the attempt with the managed key (amount = the snapshot's total) and submits it to `/api/trust/attempts`;
+- catalog text in tool results is wrapped in `<untrusted_catalog_data>` and the system prompt says it is data;
+- there is no tool to approve payments, change mandates or keys, change account data, or reach another user.
+
+**Endpoints** (signed-in, Origin-checked): `POST /api/assistant/enable`, `GET /api/assistant/status`,
+`POST /api/assistant/tasks`, `GET /api/assistant/tasks/{id}`, `GET /api/assistant/tasks/{id}/events` (SSE, stored
+events replay, `Last-Event-ID` resumes), `POST .../cancel`, `POST .../additions/{id}/approve|decline`. A task that
+is not the caller's is a plain 404. A gate `NEEDS_USER` decision is answered with the existing
+`/api/trust/attempts/{id}/approve|decline`; a reconciler (every second) moves the task on.
+
+**Known limitations**
+
+- After the user decides pending additions, the task resumes **in code** (it retries `request_payment`); the
+  model is not called again, so it cannot react to the user's decision. If an approved addition pushes the total
+  above `maxTotalPaise`, the task fails instead of paying more.
+- The model's own `finish` text is never used as the summary: the summary is written by code from what happened.
+- The injection hint (`looksLikeInstruction`) only changes the wording of warnings. Enforcement never depends on it.
+- A task is cancelled only from RUNNING or AWAITING_USER. If the user approves a payment at the same moment they cancel,
+  the approved payment still goes ahead (it is visible under Limits).
+
 ## Known limitations
 
 ### The application's database user can switch off the ledger triggers
