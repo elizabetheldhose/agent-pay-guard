@@ -100,6 +100,15 @@ public class AttemptApprovalService {
         Instant now = UtcMicros.truncate(clock.instant());
         AttemptRow attempt = lockPending(userId, attemptId);
         CheckLog log = new CheckLog();
+        // Re-checks 4 to 9 against CURRENT state: the mandate is still ACTIVE and unexpired, the agent key
+        // is still ACTIVE, and price, availability and limits still hold (the weekly limit is judged
+        // against the IST week of this approval, and that is the week that gets reserved).
+        // Deliberately NOT re-checked: signature, timestamp freshness and nonce (checks 1-3). They
+        // authenticate the agent's request, which was verified once when the attempt was stored; replaying
+        // them now would fail every attempt that waited more than 2 minutes. This request is authenticated
+        // by the user's own session instead, and the attempt's lifetime is bounded by PENDING_TTL.
+        // The seller checks (SELLER_UNVERIFIED, NEW_SELLER) are also not re-run: the user's approval of THIS
+        // attempt is the answer to them. It is never stored as trust in the seller.
         LimitChecks.Outcome outcome = attempt.snapshotId() == null ? null
                 : limits.evaluate(new LimitChecks.Input(userId, attempt.mandateId(), attempt.snapshotId(), null,
                 attempt.amountPaise(), "INR", attempt.id(), now), log);
@@ -122,7 +131,9 @@ public class AttemptApprovalService {
         attempts.decide(attempt.id(), state, failed, reason, outcome.snapshotId(), now);
         Map<String, Object> payload = payload(attempt, state, failed);
         payload.put("checks", log.toPayload());
-        ledger.append(userId, "ATTEMPT_USER_APPROVED", payload);
+        // A refused approval (mandate or agent no longer active, price or stock changed, limit used up) is
+        // its own ledger type so the history never says "you approved" for a payment that did not happen.
+        ledger.append(userId, outcome.ok() ? "ATTEMPT_USER_APPROVED" : "ATTEMPT_APPROVAL_REFUSED", payload);
         return new AttemptResponse(attempt.id(), state, failed, reason, gate.remaining(attempt.mandateId(), now));
     }
 

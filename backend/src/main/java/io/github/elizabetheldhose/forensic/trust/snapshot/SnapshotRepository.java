@@ -128,6 +128,15 @@ public class SnapshotRepository {
                 .stream().collect(Collectors.toMap(ProductState::productId, Function.identity()));
     }
 
+    /** Ids among {@code sellerIds} whose seller row is NOT verified right now (current DB state, never cached). */
+    public java.util.Set<Long> unverifiedSellerIds(Collection<Long> sellerIds) {
+        if (sellerIds.isEmpty()) {
+            return java.util.Set.of();
+        }
+        return new java.util.HashSet<>(jdbc.queryForList("SELECT id FROM seller WHERE id IN (:ids) AND NOT verified",
+                new MapSqlParameterSource("ids", sellerIds), Long.class));
+    }
+
     /** True if another attempt (other than {@code exceptAttempt}) already APPROVED this snapshot. */
     public boolean usedByApprovedAttempt(UUID snapshotId, UUID exceptAttempt) {
         Boolean used = jdbc.queryForObject("""

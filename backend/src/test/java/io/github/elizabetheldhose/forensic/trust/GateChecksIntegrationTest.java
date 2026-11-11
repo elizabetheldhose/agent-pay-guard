@@ -224,7 +224,7 @@ class GateChecksIntegrationTest extends TrustTestSupport {
 
     @Test
     void sellerNotYetApprovedNeedsTheUserAndReservesNothing() throws Exception {
-        productOf("beans", 10_000, "vegetables", "GreenCart Traders");
+        productOf("beans", 10_000, "vegetables", "Verified Market", true);
         jdbc.update("DELETE FROM cart_item");
         addItem(user.token(), "beans", 1);
 
@@ -236,7 +236,7 @@ class GateChecksIntegrationTest extends TrustTestSupport {
 
     @Test
     void newSellerIsFineWhenTheMandateDoesNotAskForSellers() throws Exception {
-        productOf("beans", 10_000, "vegetables", "GreenCart Traders");
+        productOf("beans", 10_000, "vegetables", "Verified Market", true);
         jdbc.update("DELETE FROM cart_item");
         addItem(user.token(), "beans", 1);
         TestAgent open = registerAgent(user, "Open helper");
@@ -256,6 +256,116 @@ class GateChecksIntegrationTest extends TrustTestSupport {
 
         assertDecision(decision, "NEEDS_USER", "ASK_ABOVE");
         assertThat(spent(askMandate)).isZero();
+    }
+
+    // ---- 10a. Unverified sellers (SELLER_UNVERIFIED) versus the mandate allowlist (NEW_SELLER) ----
+
+    private String lastDecisionChecks() {
+        return jdbc.queryForObject(
+                "SELECT payload_json FROM ledger_entry WHERE type = 'ATTEMPT_DECIDED' ORDER BY seq DESC LIMIT 1",
+                String.class);
+    }
+
+    private static String check(String name, String result) {
+        return "{\"check\":\"" + name + "\",\"result\":\"" + result + "\"}";
+    }
+
+    private void cartWithOnly(String slug) throws Exception {
+        jdbc.update("DELETE FROM cart_item");
+        addItem(user.token(), slug, 1);
+    }
+
+    @Test
+    void anUnverifiedSellerInTheAllowlistStillNeedsTheUser() throws Exception {
+        productOf("beans", 10_000, "vegetables", "Unverified Traders", false);
+        cartWithOnly("beans");
+        TestAgent trusting = registerAgent(user, "Trusting helper");
+        String trustingMandate = approveMandate(user, trusting, 100_000, 100_000, 100_000, List.of("vegetables"),
+                List.of(limelyFreshId(), sellerId("Unverified Traders", false)), true).get("id").asText();
+
+        JsonNode decision = decide(trusting, attemptFor(trustingMandate, snapshot(trusting)));
+
+        assertDecision(decision, "NEEDS_USER", "SELLER_UNVERIFIED");
+        assertThat(spent(trustingMandate)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM payment_outbox", Long.class)).isZero();
+        String checks = lastDecisionChecks();
+        assertThat(checks).contains(check("SELLER_UNVERIFIED", "NEEDS_USER")).contains(check("SELLER", "PASS"));
+    }
+
+    @Test
+    void anUnverifiedSellerNeedsTheUserEvenWhenTheMandateDoesNotAskAboutSellers() throws Exception {
+        productOf("beans", 10_000, "vegetables", "Unverified Traders", false);
+        cartWithOnly("beans");
+        TestAgent open = registerAgent(user, "Open helper");
+        String openMandate = approveMandate(user, open, 100_000, 100_000, 100_000, List.of("vegetables"),
+                List.of(), false).get("id").asText();
+
+        JsonNode decision = decide(open, attemptFor(openMandate, snapshot(open)));
+
+        assertDecision(decision, "NEEDS_USER", "SELLER_UNVERIFIED");
+        assertThat(spent(openMandate)).isZero();
+        assertThat(lastDecisionChecks()).contains(check("SELLER_UNVERIFIED", "NEEDS_USER"))
+                .contains(check("SELLER", "SKIPPED"));
+    }
+
+    @Test
+    void aVerifiedSellerOutsideTheAllowlistIsNewSellerNotUnverified() throws Exception {
+        productOf("beans", 10_000, "vegetables", "Verified Market", true);
+        cartWithOnly("beans");
+
+        JsonNode decision = decide(agent, attemptFor(mandateId, snapshot(agent)));
+
+        assertDecision(decision, "NEEDS_USER", "NEW_SELLER");
+        assertThat(lastDecisionChecks()).contains(check("SELLER_UNVERIFIED", "PASS"))
+                .contains(check("SELLER", "NEEDS_USER"));
+    }
+
+    @Test
+    void bothSellerReasonsAreRecordedAndTheUnverifiedOneIsReported() throws Exception {
+        productOf("beans", 10_000, "vegetables", "Unverified Traders", false);
+        cartWithOnly("beans");
+
+        JsonNode decision = decide(agent, attemptFor(mandateId, snapshot(agent)));
+
+        // failed_check holds one code: SELLER_UNVERIFIED wins. The ledger and the reason keep both.
+        assertDecision(decision, "NEEDS_USER", "SELLER_UNVERIFIED");
+        assertThat(lastDecisionChecks()).contains(check("SELLER_UNVERIFIED", "NEEDS_USER"))
+                .contains(check("SELLER", "NEEDS_USER"));
+        assertThat(decision.get("reason").asText()).contains("not verified").contains("have not approved");
+        assertThat(spent(mandateId)).isZero();
+    }
+
+    @Test
+    void verifiedStatusIsReadAtDecisionTimeNotFrozenInTheSnapshot() throws Exception {
+        productOf("beans", 10_000, "vegetables", "Unverified Traders", false);
+        cartWithOnly("beans");
+        TestAgent trusting = registerAgent(user, "Trusting helper");
+        String trustingMandate = approveMandate(user, trusting, 100_000, 100_000, 100_000, List.of("vegetables"),
+                List.of(sellerId("Unverified Traders", false)), true).get("id").asText();
+        Snapshot snapshot = snapshot(trusting);
+
+        jdbc.update("UPDATE seller SET verified = TRUE WHERE name = 'Unverified Traders'");
+
+        assertDecision(decide(trusting, attemptFor(trustingMandate, snapshot)), "APPROVED", null);
+    }
+
+    @Test
+    void theUsersApprovalCoversThatAttemptOnlyAndTrustsNoSeller() throws Exception {
+        productOf("beans", 10_000, "vegetables", "Unverified Traders", false);
+        cartWithOnly("beans");
+        JsonNode first = decide(agent, attemptFor(mandateId, snapshot(agent)));
+        assertDecision(first, "NEEDS_USER", "SELLER_UNVERIFIED");
+
+        JsonNode approved = userPost(user, "/api/trust/attempts/" + first.get("attemptId").asText() + "/approve", 200);
+        assertDecision(approved, "APPROVED", null);
+
+        // Nothing about the seller was remembered: the next attempt with the same seller asks again.
+        JsonNode second = decide(agent, attemptFor(mandateId, snapshot(agent)));
+        assertDecision(second, "NEEDS_USER", "SELLER_UNVERIFIED");
+        assertThat(jdbc.queryForObject("SELECT verified FROM seller WHERE name = 'Unverified Traders'", Boolean.class))
+                .isFalse();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM mandate WHERE cardinality(allowed_seller_ids) > 1",
+                Long.class)).isZero();
     }
 
     @Test

@@ -81,7 +81,8 @@ export interface PendingAttempt {
   /** EXPIRED once 24 hours passed without an answer; it can no longer be approved. */
   state: "NEEDS_USER" | "EXPIRED";
   expired: boolean;
-  failedCheck: "NEW_SELLER" | "ASK_ABOVE" | "EXPIRED";
+  /** SELLER_UNVERIFIED: a seller is not verified on the platform. NEW_SELLER: a seller is not in this mandate's allowlist. */
+  failedCheck: "SELLER_UNVERIFIED" | "NEW_SELLER" | "ASK_ABOVE" | "EXPIRED";
   reason: string;
   lines: SnapshotLine[];
   createdAt: string;
@@ -213,6 +214,7 @@ export const LEDGER_LABELS: Record<string, string> = {
   ATTEMPT_DECIDED: "Payment decided",
   ATTEMPT_USER_APPROVED: "You approved a payment",
   ATTEMPT_USER_DECLINED: "You declined a payment",
+  ATTEMPT_APPROVAL_REFUSED: "Your approval was refused, nothing was paid",
   ATTEMPT_EXPIRED: "Payment request expired",
   PAYMENT_EXECUTING: "Payment started",
   PAYMENT_SUCCEEDED: "Payment succeeded",

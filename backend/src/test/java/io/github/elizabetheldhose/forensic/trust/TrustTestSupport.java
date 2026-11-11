@@ -75,8 +75,13 @@ public abstract class TrustTestSupport extends IntegrationTestSupport {
 
     /** A product in {@code categorySlug}, sold by {@code sellerName} (created if missing). */
     protected long productOf(String slug, int pricePaise, String categorySlug, String sellerName) {
+        return productOf(slug, pricePaise, categorySlug, sellerName, "Limely Fresh".equals(sellerName));
+    }
+
+    /** Like the above, with the seller's {@code verified} flag stated (it only applies if the seller is created here). */
+    protected long productOf(String slug, int pricePaise, String categorySlug, String sellerName, boolean verified) {
         long category = categoryId(categorySlug);
-        long seller = sellerId(sellerName, "Limely Fresh".equals(sellerName));
+        long seller = sellerId(sellerName, verified);
         return jdbc.queryForObject("""
                         INSERT INTO product (slug, name, description, category_id, seller_id, unit_label,
                                              price_paise, mrp_paise, image_url, stock_qty, rating, rating_count, active)

@@ -166,6 +166,11 @@ class LimitChecks {
         return new Outcome(null, null, snapshot.id(), mandate, new Passed(mandate, snapshot, lines, week, spent));
     }
 
+    /** Sellers among the snapshot's lines that are unverified in the seller table right now. */
+    java.util.Set<Long> unverifiedSellers(List<LineRow> lines) {
+        return snapshots.unverifiedSellerIds(lines.stream().map(LineRow::sellerId).distinct().toList());
+    }
+
     private static Outcome fail(CheckLog log, Check check, String reason, UUID snapshotId, MandateRow mandate) {
         log.fail(check);
         return new Outcome(check, reason, snapshotId, mandate, null);

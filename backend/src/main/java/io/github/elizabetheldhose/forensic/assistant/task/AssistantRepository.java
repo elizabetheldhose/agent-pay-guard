@@ -148,6 +148,15 @@ public class AssistantRepository {
                 new MapSqlParameterSource("id", id));
     }
 
+    /**
+     * The one place that spells a payment's observable state, so the tool that emits the first PAYMENT
+     * event and the reconciler that follows it can never disagree: a task emits exactly one PAYMENT
+     * event per change of this value.
+     */
+    public static String paymentSig(String gateState, String executionState) {
+        return gateState + "|" + (executionState == null ? "" : executionState);
+    }
+
     public void setPaymentSig(UUID id, String sig) {
         jdbc.update("UPDATE assistant_task SET payment_sig = :sig WHERE id = :id",
                 new MapSqlParameterSource("id", id).addValue("sig", sig));

@@ -596,7 +596,9 @@ function LedgerSection({ entries, verification }: { entries: LedgerEntry[]; veri
             <li key={entry.seq} className="flex items-baseline justify-between gap-3">
               <span className="text-ink">
                 <span className="tabular-nums text-muted">#{entry.seq}</span> {LEDGER_LABELS[entry.type] ?? entry.type}
-                {entry.type === "ATTEMPT_DECIDED" && <DecisionTag payloadJson={entry.payloadJson} />}
+                {(entry.type === "ATTEMPT_DECIDED" || entry.type === "ATTEMPT_APPROVAL_REFUSED") && (
+                  <DecisionTag payloadJson={entry.payloadJson} />
+                )}
               </span>
               <span className="shrink-0 text-xs text-muted">{timeFormat.format(new Date(entry.createdAt))}</span>
             </li>

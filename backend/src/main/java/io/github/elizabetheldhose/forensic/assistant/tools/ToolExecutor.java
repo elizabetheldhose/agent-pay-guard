@@ -429,7 +429,7 @@ public class ToolExecutor {
         switch (decision.state()) {
             case "APPROVED" -> {
                 repository.setAttempt(ctx.taskId, decision.attemptId());
-                repository.setPaymentSig(ctx.taskId, "APPROVED|PENDING");
+                repository.setPaymentSig(ctx.taskId, AssistantRepository.paymentSig("APPROVED", "PENDING"));
                 events.emit(ctx.taskId, "PAYMENT", event);
                 step(ctx, ToolSchemas.REQUEST_PAYMENT, "ok", "INFO", "Asked InstantTrust to approve payment",
                         "Signature, seller, price and limits checked before any money moves.");
@@ -438,7 +438,9 @@ public class ToolExecutor {
             }
             case "NEEDS_USER" -> {
                 repository.setAttempt(ctx.taskId, decision.attemptId());
-                repository.setPaymentSig(ctx.taskId, "NEEDS_USER");
+                // Same format the reconciler computes from the stored attempt (NEEDS_USER has no execution
+                // state), so it does not emit this event a second time.
+                repository.setPaymentSig(ctx.taskId, AssistantRepository.paymentSig("NEEDS_USER", null));
                 repository.transition(ctx.taskId, List.of("PAYING"), "AWAITING_USER", clock.instant());
                 events.emit(ctx.taskId, "PAYMENT", event);
                 events.emit(ctx.taskId, "STATE", Map.of("state", "AWAITING_USER"));

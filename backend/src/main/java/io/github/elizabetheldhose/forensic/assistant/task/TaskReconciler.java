@@ -75,7 +75,7 @@ public class TaskReconciler {
             lifecycle.end(task.id(), "FAILED", "The payment could not be found");
             return;
         }
-        String signature = attempt.state() + "|" + attempt.executionState();
+        String signature = AssistantRepository.paymentSig(attempt.state(), attempt.executionState());
         if (!signature.equals(task.paymentSig())) {
             repository.setPaymentSig(task.id(), signature);
             Map<String, Object> data = new LinkedHashMap<>();

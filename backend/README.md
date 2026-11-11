@@ -87,9 +87,17 @@ InstantTrust lets an AI shopping agent pay **only** within limits the user appro
   2. Idempotency: the same key with the same payload returns the stored decision. The same key with a different payload returns 409.
   3. `STALE_TIMESTAMP` (more than 2 minutes off), then `NONCE_REUSED`.
   4. `MANDATE`, `SNAPSHOT`, `CATEGORY`, `PRICE_MISMATCH` (amount, prices or fees changed), `PRODUCT_UNAVAILABLE`, `PER_ORDER_LIMIT`, then `WEEKLY_LIMIT`, checked under the lock on the week's period row.
-  5. `NEW_SELLER` or `ASK_ABOVE`: the attempt becomes `NEEDS_USER` and nothing is reserved.
+  5. `SELLER_UNVERIFIED`, `NEW_SELLER` or `ASK_ABOVE`: the attempt becomes `NEEDS_USER` and nothing is reserved.
+     - `SELLER_UNVERIFIED`: a seller in the snapshot is not verified on the platform. The gate reads `seller.verified` from the database at decision time, through the snapshot's seller ids. It never uses caller data and never stores it in the snapshot. It applies even to an allowlisted seller and even when `newSellerRequiresApproval` is false.
+     - `NEW_SELLER`: a seller is not in this mandate's allowlist (and `newSellerRequiresApproval` is true).
+     - If both seller reasons apply, the ledger's `checks` array records both as `NEEDS_USER`, and `failed_check` is `SELLER_UNVERIFIED`.
 
-  If every check passes, the attempt is `APPROVED` and the amount is reserved in the same transaction. When the user approves a `NEEDS_USER` attempt, the server re-runs step 4 under the same locks.
+  If every check passes, the attempt is `APPROVED` and the amount is reserved in the same transaction.
+  - When the user approves a `NEEDS_USER` attempt, the server re-runs step 4 under the same locks. That re-checks that the mandate is still ACTIVE and unexpired and the agent key is still ACTIVE, and that price, availability and limits still hold. The weekly limit is judged against, and the amount reserved in, the IST week of the approval.
+  - Signature, timestamp and nonce are not re-run: they authenticate the agent's request, which was verified when the attempt was stored. The user's session authenticates the approval.
+  - The approval answers the seller checks for that one attempt only. Trust in the seller is never stored.
+  - If a re-check fails, nothing is reserved, the attempt becomes `REJECTED`, and the ledger gets `ATTEMPT_APPROVAL_REFUSED` (not `ATTEMPT_USER_APPROVED`).
+- **Unverified sellers in a mandate.** They can be chosen, but the consent text (and so its hash) carries a warning line saying the user will still be asked before paying them.
 - **Ledger.** One SHA-256 hash chain per user. The hash input format is documented in `LedgerService`, and it includes `userId` and `seq`. Triggers reject `UPDATE`, `DELETE` and `TRUNCATE` on `ledger_entry`. `GET /api/trust/ledger/verify` recomputes the chain and compares the tip with `ledger_head`, which also catches entries removed from the end.
 
 - **Revoking an agent** (`POST /api/trust/agents/{id}/revoke`): the key is marked `REVOKED` and every ACTIVE mandate of that agent is revoked in the same transaction. The ledger gets `AGENT_REVOKED`, plus a `MANDATE_REVOKED` for each of those mandates.

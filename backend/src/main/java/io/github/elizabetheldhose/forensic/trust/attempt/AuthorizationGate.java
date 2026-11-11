@@ -41,7 +41,11 @@ import java.util.regex.Pattern;
  *       different payload (or another agent) answers 409.</li>
  *   <li>TIMESTAMP within 2 minutes, then NONCE never used by this agent.</li>
  *   <li>Checks 4 to 9 in {@link LimitChecks}.</li>
- *   <li>SELLER / ASK_ABOVE send the attempt to the user (NEEDS_USER, nothing reserved).</li>
+ *   <li>SELLER_UNVERIFIED (a seller in the cart is not verified on the platform, read from the DB at
+ *       decision time), SELLER = NEW_SELLER (a seller not in this mandate's allowlist) and ASK_ABOVE send
+ *       the attempt to the user (NEEDS_USER, nothing reserved). SELLER_UNVERIFIED applies even to an
+ *       allowlisted seller and even when newSellerRequiresApproval is false. When both seller reasons
+ *       apply, the ledger records both and {@code failed_check} is SELLER_UNVERIFIED.</li>
  * </ol>
  * Otherwise the attempt is APPROVED and the amount is added to this week's spend in the same
  * transaction. Every stored decision is appended to the user's ledger with all check results.
@@ -160,16 +164,39 @@ public class AuthorizationGate {
         LimitChecks.Passed passed = outcome.passed();
         MandateRow mandate = passed.mandate();
 
-        // 10. New seller or above the ask-above amount: the user decides; nothing is reserved.
+        // 10. Unverified seller, seller outside the allowlist, or above the ask-above amount: the user
+        //     decides; nothing is reserved.
         Check needsUser = null;
         String reason = null;
+
+        // 10a. SELLER_UNVERIFIED: any seller in the snapshot that is not verified on the platform. Read
+        //      from the seller table NOW, through the snapshot's seller ids. It is never taken from the
+        //      caller and never stored in the snapshot, so it cannot be stale. It applies even to an
+        //      allowlisted seller and even when newSellerRequiresApproval is false.
+        Set<Long> unverified = limits.unverifiedSellers(passed.lines());
+        boolean sellerUnverified = !unverified.isEmpty();
+        if (sellerUnverified) {
+            log.needsUser(Check.SELLER_UNVERIFIED);
+            needsUser = Check.SELLER_UNVERIFIED;
+            reason = "The cart has items from a seller that is not verified on Limely.";
+        } else {
+            log.pass(Check.SELLER_UNVERIFIED);
+        }
+
+        // 10b. NEW_SELLER (Check.SELLER): a seller that is not in THIS mandate's allowlist.
         if (mandate.newSellerRequiresApproval()) {
             Set<Long> allowed = new HashSet<>(mandate.allowedSellerIds());
             boolean newSeller = passed.lines().stream().anyMatch(line -> !allowed.contains(line.sellerId()));
             if (newSeller) {
                 log.needsUser(Check.SELLER);
-                needsUser = Check.SELLER;
-                reason = "The cart has items from a seller you have not approved.";
+                if (needsUser == null) {
+                    needsUser = Check.SELLER;
+                    reason = "The cart has items from a seller you have not approved.";
+                } else {
+                    // Both apply. failed_check holds one code, so SELLER_UNVERIFIED wins there; the ledger's
+                    // checks array records both as NEEDS_USER, and the reason names both.
+                    reason = reason + " It also has items from a seller you have not approved.";
+                }
             } else {
                 log.pass(Check.SELLER);
             }

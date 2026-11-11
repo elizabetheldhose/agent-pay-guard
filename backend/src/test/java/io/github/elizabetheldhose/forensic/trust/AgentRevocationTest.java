@@ -50,7 +50,7 @@ class AgentRevocationTest extends TrustTestSupport {
 
     @Test
     void waitingAttemptOfARevokedAgentCannotBeApproved() throws Exception {
-        productOf("beans", 10_000, "vegetables", "GreenCart Traders");
+        productOf("beans", 10_000, "vegetables", "Verified Market", true);
         jdbc.update("DELETE FROM cart_item");
         addItem(user.token(), "beans", 1);
         JsonNode pending = decide(agent, attemptFor(mandateId, snapshot(agent)));
@@ -61,6 +61,34 @@ class AgentRevocationTest extends TrustTestSupport {
 
         assertDecision(approval, "REJECTED", "MANDATE");
         assertThat(spent(mandateId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM payment_outbox", Long.class)).isZero();
+    }
+
+    @Test
+    void anAgentKeyRevokedWhileAnAttemptWaitsMakesApproveRefuseEvenIfTheMandateIsStillActive() throws Exception {
+        productOf("beans", 10_000, "vegetables", "Verified Market", true);
+        jdbc.update("DELETE FROM cart_item");
+        addItem(user.token(), "beans", 1);
+        JsonNode pending = decide(agent, attemptFor(mandateId, snapshot(agent)));
+        assertDecision(pending, "NEEDS_USER", "NEW_SELLER");
+        // Revoke only the KEY (not through the endpoint, which also revokes the mandate), so the re-check on
+        // approve has to look at the agent's own status.
+        jdbc.update("UPDATE agent_key SET status = 'REVOKED', revoked_at = now() WHERE agent_id = ?::uuid",
+                agent.id().toString());
+        assertThat(jdbc.queryForObject("SELECT status FROM mandate WHERE id = ?::uuid", String.class, mandateId))
+                .isEqualTo("ACTIVE");
+
+        String attemptId = pending.get("attemptId").asText();
+        JsonNode refused = userPost(user, "/api/trust/attempts/" + attemptId + "/approve", 200);
+
+        assertDecision(refused, "REJECTED", "MANDATE");
+        assertThat(refused.get("reason").asText()).contains("agent");
+        assertThat(spent(mandateId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM payment_outbox", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger_entry WHERE type = 'ATTEMPT_APPROVAL_REFUSED'",
+                Long.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger_entry WHERE type = 'ATTEMPT_USER_APPROVED'",
+                Long.class)).isZero();
     }
 
     @Test

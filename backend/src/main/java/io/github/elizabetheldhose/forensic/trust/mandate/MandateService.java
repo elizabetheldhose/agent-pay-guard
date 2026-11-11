@@ -216,7 +216,7 @@ public class MandateService {
         }
         Set<Long> sellerIds = new LinkedHashSet<>(requestedSellers);
         List<Map<String, Object>> sellers = sellerIds.isEmpty() ? List.of() : jdbc.queryForList(
-                "SELECT id, name FROM seller WHERE id IN (:ids) ORDER BY id",
+                "SELECT id, name, verified FROM seller WHERE id IN (:ids) ORDER BY id",
                 new MapSqlParameterSource("ids", sellerIds));
         if (sellers.size() != sellerIds.size()) {
             throw TrustProblem.badRequest("allowedSellerIds contains an unknown seller.");
@@ -227,6 +227,8 @@ public class MandateService {
         ConsentText.Terms consent = new ConsentText.Terms(agent.name(), weekly, perOrder, askAbove,
                 categories.stream().map(c -> (String) c.get("name")).toList(),
                 sellers.stream().map(s -> (String) s.get("name")).toList(),
+                sellers.stream().filter(s -> !Boolean.TRUE.equals(s.get("verified")))
+                        .map(s -> (String) s.get("name")).toList(),
                 r.newSellerRequiresApproval(), r.validityDays());
         return new Terms(agent.agentId(), weekly, perOrder, askAbove, orderedSlugs, orderedSellers,
                 r.newSellerRequiresApproval(), r.validityDays(), consent);

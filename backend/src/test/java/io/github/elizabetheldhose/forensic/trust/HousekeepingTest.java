@@ -75,7 +75,7 @@ class HousekeepingTest extends TrustTestSupport {
     // ---- 24-hour expiry of NEEDS_USER attempts -----------------------------------------------
 
     private JsonNode needsUserAttempt(String key) throws Exception {
-        productOf("beans", 10_000, "vegetables", "GreenCart Traders");
+        productOf("beans", 10_000, "vegetables", "Verified Market", true);
         jdbc.update("DELETE FROM cart_item");
         addItem(user.token(), "beans", 1);
         HttpResponse<String> response = submit(agent, key, attemptFor(mandateId, snapshot(agent)));

@@ -171,7 +171,7 @@ class MandateLifecycleTest extends TrustTestSupport {
     // ---- NEEDS_USER approval -----------------------------------------------------------------
 
     private String newSellerCart() {
-        productOf("beans", 10_000, "vegetables", "GreenCart Traders");
+        productOf("beans", 10_000, "vegetables", "Verified Market", true);
         jdbc.update("DELETE FROM cart_item");
         return "beans";
     }
@@ -227,6 +227,106 @@ class MandateLifecycleTest extends TrustTestSupport {
         JsonNode approved = userPost(user, "/api/trust/attempts/" + pending.get("attemptId").asText() + "/approve", 200);
 
         assertDecision(approved, "REJECTED", "MANDATE");
+    }
+
+    @Test
+    void aMandateRevokedWhileWaitingMakesApproveRefuseWithoutReservingOrQueueingAnything() throws Exception {
+        signedInWithCart();
+        String mandateId = simpleMandate(user, agent, 100_000);
+        addItem(user.token(), newSellerCart(), 1);
+        JsonNode pending = decide(agent, attemptFor(mandateId, snapshot(agent)));
+        assertDecision(pending, "NEEDS_USER", "NEW_SELLER");
+        userPost(user, "/api/trust/mandates/" + mandateId + "/revoke", 200);
+
+        String attemptId = pending.get("attemptId").asText();
+        JsonNode refused = userPost(user, "/api/trust/attempts/" + attemptId + "/approve", 200);
+
+        assertDecision(refused, "REJECTED", "MANDATE");
+        assertThat(spent(mandateId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM payment_outbox", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT state FROM payment_attempt WHERE id = ?::uuid", String.class, attemptId))
+                .isEqualTo("REJECTED");
+        assertThat(jdbc.queryForObject("SELECT execution_state IS NULL FROM payment_attempt WHERE id = ?::uuid",
+                Boolean.class, attemptId)).isTrue();
+        // The history says the approval was refused, never that the user approved a payment.
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger_entry WHERE type = 'ATTEMPT_APPROVAL_REFUSED'",
+                Long.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger_entry WHERE type = 'ATTEMPT_USER_APPROVED'",
+                Long.class)).isZero();
+        assertThat(userGet(user, "/api/trust/ledger/verify").get("valid").asBoolean()).isTrue();
+    }
+
+    @Test
+    void anExpiredMandateMakesApproveRefuse() throws Exception {
+        clock.set(Instant.parse("2026-11-10T06:00:00Z"));
+        signedInWithCart();
+        String mandateId = simpleMandate(user, agent, 100_000);
+        addItem(user.token(), newSellerCart(), 1);
+        // Created 12 hours before the 7-day mandate ends, so the attempt's own 24 hours outlive the mandate.
+        clock.set(Instant.parse("2026-11-16T18:00:00Z"));
+        JsonNode pending = decide(agent, attemptFor(mandateId, snapshot(agent)));
+        assertDecision(pending, "NEEDS_USER", "NEW_SELLER");
+
+        clock.set(Instant.parse("2026-11-17T06:00:01Z"));
+        JsonNode refused = userPost(user, "/api/trust/attempts/" + pending.get("attemptId").asText() + "/approve", 200);
+
+        assertDecision(refused, "REJECTED", "MANDATE");
+        assertThat(spent(mandateId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM payment_outbox", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger_entry WHERE type = 'ATTEMPT_APPROVAL_REFUSED'",
+                Long.class)).isEqualTo(1);
+    }
+
+    // ---- Which IST week an approval counts against -------------------------------------------
+
+    @Test
+    void anAttemptCreatedBeforeTheWeekBoundaryAndApprovedAfterItCountsAgainstTheWeekOfTheApproval() throws Exception {
+        clock.set(SUNDAY_2330_IST.minus(Duration.ofHours(1)));
+        signedInWithCart();
+        String mandateId = simpleMandate(user, agent, ONE_ITEM_TOTAL);
+        addItem(user.token(), newSellerCart(), 1);
+
+        clock.set(SUNDAY_2330_IST);
+        JsonNode pending = decide(agent, attemptFor(mandateId, snapshot(agent)));
+        assertDecision(pending, "NEEDS_USER", "NEW_SELLER");
+        // Waiting reserves nothing in the week it was created.
+        assertThat(spent(mandateId)).isZero();
+
+        clock.set(MONDAY_0030_IST);
+        String attemptId = pending.get("attemptId").asText();
+        assertDecision(userPost(user, "/api/trust/attempts/" + attemptId + "/approve", 200), "APPROVED", null);
+
+        // The week that ended (2026-11-09) holds nothing: the gate only created its empty row (spent 0) when it
+        // checked the limit at creation. The approval's week (2026-11-16) holds the whole reservation.
+        assertThat(jdbc.queryForList("SELECT period_start FROM mandate_period ORDER BY period_start", LocalDate.class))
+                .containsExactly(LocalDate.parse("2026-11-09"), LocalDate.parse("2026-11-16"));
+        assertThat(jdbc.queryForList("SELECT spent_paise FROM mandate_period ORDER BY period_start", Long.class))
+                .containsExactly(0L, ONE_ITEM_TOTAL);
+        assertThat(jdbc.queryForObject("SELECT reserved_period_start FROM payment_attempt WHERE id = ?::uuid",
+                LocalDate.class, attemptId)).isEqualTo(LocalDate.parse("2026-11-16"));
+    }
+
+    // ---- Unverified sellers in the consent text -----------------------------------------------
+
+    @Test
+    void choosingAnUnverifiedSellerAddsAWarningThatIsPartOfTheConsentHash() throws Exception {
+        signedInWithCart();
+        long unverified = sellerId("Unverified Traders", false);
+        JsonNode plain = approveMandate(user, agent, 200_000, 80_000, 50_000, List.of("vegetables"),
+                List.of(limelyFreshId()), true);
+        userPost(user, "/api/trust/mandates/" + plain.get("id").asText() + "/revoke", 200);
+
+        JsonNode warned = approveMandate(user, agent, 200_000, 80_000, 50_000, List.of("vegetables"),
+                List.of(limelyFreshId(), unverified), true);
+
+        assertThat(plain.get("consentText").asText()).doesNotContain("not verified");
+        assertThat(warned.get("consentText").asText()).contains(
+                "- Warning: Unverified Traders is not verified on Limely. I will still be asked before any payment "
+                        + "that includes it.");
+        assertThat(warned.get("consentHash").asText()).isNotEqualTo(plain.get("consentHash").asText());
+        assertThat(jdbc.queryForObject("""
+                SELECT encode(sha256(convert_to(consent_text, 'UTF8')), 'hex') = encode(consent_hash, 'hex')
+                FROM mandate WHERE id = ?::uuid""", Boolean.class, warned.get("id").asText())).isTrue();
     }
 
     @Test

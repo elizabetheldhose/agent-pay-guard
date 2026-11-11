@@ -14,9 +14,14 @@ public final class ConsentText {
     private ConsentText() {
     }
 
+    /**
+     * @param unverifiedSellerNames the chosen sellers that are not verified on the platform. They may be
+     *                              chosen, but the gate still asks before paying them (SELLER_UNVERIFIED),
+     *                              and the consent text, hash included, says so.
+     */
     public record Terms(String agentName, long weeklyLimitPaise, long perOrderLimitPaise, long askAbovePaise,
-                        List<String> categoryNames, List<String> sellerNames, boolean newSellerRequiresApproval,
-                        int validityDays) {}
+                        List<String> categoryNames, List<String> sellerNames, List<String> unverifiedSellerNames,
+                        boolean newSellerRequiresApproval, int validityDays) {}
 
     public static String build(Terms t) {
         StringBuilder text = new StringBuilder();
@@ -37,6 +42,14 @@ public final class ConsentText {
         } else {
             text.append("- Only these sellers without asking: ").append(String.join(", ", t.sellerNames()))
                     .append(". Ask me first for any other seller.\n");
+        }
+        if (!t.unverifiedSellerNames().isEmpty()) {
+            text.append("- Warning: ").append(String.join(", ", t.unverifiedSellerNames()))
+                    .append(t.unverifiedSellerNames().size() == 1 ? " is" : " are")
+                    .append(" not verified on Limely. I will still be asked before any payment that includes ")
+                    .append(t.unverifiedSellerNames().size() == 1 ? "it" : "them").append(".\n");
+        } else if (!t.newSellerRequiresApproval()) {
+            text.append("- Sellers that are not verified on Limely still need my approval each time.\n");
         }
         text.append("- Valid for ").append(t.validityDays()).append(" days from the moment I approve.\n");
         text.append("I can revoke this at any time from Limits.");
