@@ -17,7 +17,8 @@ public final class TaskDtos {
     public record UsageDto(long inputTokens, long outputTokens, long estimatedCostMicroUsd, String estimatedCostInr) {}
 
     public record TaskDto(UUID id, String state, String message, JsonNode scope, String summary, String failReason,
-                          UUID attemptId, List<AdditionDto> pendingAdditions, UsageDto usage, Instant createdAt) {}
+                          UUID attemptId, java.util.Map<String, Object> payment, List<AdditionDto> pendingAdditions,
+                          UsageDto usage, Instant createdAt) {}
 
     public record EnableDto(UUID agentId, String name, String status) {}
 

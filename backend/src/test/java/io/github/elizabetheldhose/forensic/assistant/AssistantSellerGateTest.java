@@ -103,4 +103,46 @@ class AssistantSellerGateTest extends AssistantTestSupport {
         assertThat(states.getFirst()).isEqualTo("NEEDS_USER|");
         assertThat(states.getLast()).isEqualTo("APPROVED|SUCCEEDED");
     }
+    @Test
+    void thePaymentEventNamesEachReasonAndTheSellerFromTheStoredChecks() throws Exception {
+        Setup setup = taskWithPendingUnverifiedAddition();
+        String id = setup.taskId();
+        approveAddition(setup.user(), id, task(setup.user(), id).get("pendingAdditions").get(0).get("id").asText());
+        awaitCondition(() -> attemptIdOf(id) != null, "the payment request to reach the gate");
+
+        JsonNode reasons = events(id, "PAYMENT").getFirst().get("reasons");
+        List<String> found = new ArrayList<>();
+        for (JsonNode reason : reasons) {
+            found.add(reason.get("code").asText() + ":" + reason.get("sellerName").asText());
+        }
+        // The unverified seller is also outside this mandate's allowlist, so both reasons are listed.
+        assertThat(found).containsExactlyInAnyOrder("SELLER_UNVERIFIED:Unverified Traders",
+                "NEW_SELLER:Unverified Traders");
+        assertThat(task(setup.user(), id).get("payment").get("reasons")).hasSize(2);
+    }
+
+    @Test
+    void aSummaryWrittenWhileThePaymentIsUnderReviewFollowsThePaymentWhenItLaterSucceeds() throws Exception {
+        Setup setup = taskWithPendingUnverifiedAddition();
+        User user = setup.user();
+        String id = setup.taskId();
+        approveAddition(user, id, task(user, id).get("pendingAdditions").get(0).get("id").asText());
+        awaitCondition(() -> attemptIdOf(id) != null, "the payment request to reach the gate");
+        userPost(user, "/api/trust/attempts/" + attemptIdOf(id) + "/approve", 200);
+        await(id, "DONE");
+
+        // Stop the executor's answer and put the payment in MANUAL_REVIEW; the task ended as FAILED.
+        String attemptId = attemptIdOf(id);
+        jdbc.update("UPDATE payment_attempt SET execution_state = 'MANUAL_REVIEW' WHERE id = ?::uuid", attemptId);
+        jdbc.update("UPDATE assistant_task SET state = 'FAILED', fail_reason = 'x', summary = 'frozen' WHERE id = ?::uuid", id);
+        JsonNode review = task(user, id);
+        assertThat(review.get("summary").asText()).contains("Payment under review. We'll update you.")
+                .doesNotContain("frozen").doesNotContain("Nothing was charged").doesNotContainIgnoringCase("failed");
+        assertThat(review.get("payment").get("executionState").asText()).isEqualTo("MANUAL_REVIEW");
+
+        jdbc.update("UPDATE payment_attempt SET execution_state = 'SUCCEEDED' WHERE id = ?::uuid", attemptId);
+        JsonNode complete = task(user, id);
+        assertThat(complete.get("summary").asText()).contains("Payment complete.").doesNotContain("under review");
+        assertThat(complete.get("payment").get("executionState").asText()).isEqualTo("SUCCEEDED");
+    }
 }

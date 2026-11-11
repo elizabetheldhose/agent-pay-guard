@@ -78,14 +78,7 @@ public class TaskReconciler {
         String signature = AssistantRepository.paymentSig(attempt.state(), attempt.executionState());
         if (!signature.equals(task.paymentSig())) {
             repository.setPaymentSig(task.id(), signature);
-            Map<String, Object> data = new LinkedHashMap<>();
-            data.put("attemptId", attempt.id().toString());
-            data.put("gateState", attempt.state());
-            data.put("executionState", attempt.executionState());
-            data.put("failedCheck", attempt.failedCheck());
-            data.put("reason", attempt.reason());
-            data.put("amountPaise", attempt.amountPaise());
-            events.emit(task.id(), "PAYMENT", data);
+            events.emit(task.id(), "PAYMENT", lifecycle.paymentData(attempt, task.userId()));
         }
         switch (attempt.state()) {
             case "APPROVED" -> {
@@ -99,8 +92,7 @@ public class TaskReconciler {
                     case "FAILED" -> lifecycle.end(task.id(), "FAILED", "The payment didn't go through");
                     case "CANCELLED" -> lifecycle.end(task.id(), "FAILED",
                             "The payment was cancelled because your limits were revoked");
-                    case "MANUAL_REVIEW" -> lifecycle.end(task.id(), "FAILED",
-                            "The payment needs a manual check and won't be retried automatically");
+                    case "MANUAL_REVIEW" -> lifecycle.end(task.id(), "FAILED", PaymentText.MANUAL_REVIEW);
                     default -> {
                     }
                 }

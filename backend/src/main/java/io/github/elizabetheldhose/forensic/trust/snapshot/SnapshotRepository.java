@@ -137,6 +137,15 @@ public class SnapshotRepository {
                 new MapSqlParameterSource("ids", sellerIds), Long.class));
     }
 
+    /** Display names of the given sellers, sorted, for the NEEDS_USER reasons stored in the ledger. */
+    public List<String> sellerNames(Collection<Long> sellerIds) {
+        if (sellerIds.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.queryForList("SELECT name FROM seller WHERE id IN (:ids) ORDER BY name",
+                new MapSqlParameterSource("ids", sellerIds), String.class);
+    }
+
     /** True if another attempt (other than {@code exceptAttempt}) already APPROVED this snapshot. */
     public boolean usedByApprovedAttempt(UUID snapshotId, UUID exceptAttempt) {
         Boolean used = jdbc.queryForObject("""

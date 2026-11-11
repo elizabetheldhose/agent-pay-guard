@@ -176,7 +176,7 @@ public class AuthorizationGate {
         Set<Long> unverified = limits.unverifiedSellers(passed.lines());
         boolean sellerUnverified = !unverified.isEmpty();
         if (sellerUnverified) {
-            log.needsUser(Check.SELLER_UNVERIFIED);
+            log.needsUser(Check.SELLER_UNVERIFIED, limits.sellerNames(unverified));
             needsUser = Check.SELLER_UNVERIFIED;
             reason = "The cart has items from a seller that is not verified on Limely.";
         } else {
@@ -186,9 +186,14 @@ public class AuthorizationGate {
         // 10b. NEW_SELLER (Check.SELLER): a seller that is not in THIS mandate's allowlist.
         if (mandate.newSellerRequiresApproval()) {
             Set<Long> allowed = new HashSet<>(mandate.allowedSellerIds());
-            boolean newSeller = passed.lines().stream().anyMatch(line -> !allowed.contains(line.sellerId()));
-            if (newSeller) {
-                log.needsUser(Check.SELLER);
+            Set<Long> notAllowed = new HashSet<>();
+            passed.lines().forEach(line -> {
+                if (!allowed.contains(line.sellerId())) {
+                    notAllowed.add(line.sellerId());
+                }
+            });
+            if (!notAllowed.isEmpty()) {
+                log.needsUser(Check.SELLER, limits.sellerNames(notAllowed));
                 if (needsUser == null) {
                     needsUser = Check.SELLER;
                     reason = "The cart has items from a seller you have not approved.";
@@ -250,6 +255,9 @@ public class AuthorizationGate {
         payload.put("state", state);
         payload.put("failedCheck", failedCode);
         payload.put("checks", log.toPayload());
+        if (!log.sellerReasons().isEmpty()) {
+            payload.put("sellerReasons", log.sellerReasons());
+        }
         ledger.append(agent.userId(), "ATTEMPT_DECIDED", payload);
         return new GateResult(HttpStatus.OK, new AttemptResponse(attemptId, state, failedCode, reason,
                 remaining(mandateId, now)));

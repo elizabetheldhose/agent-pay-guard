@@ -171,6 +171,10 @@ class LimitChecks {
         return snapshots.unverifiedSellerIds(lines.stream().map(LineRow::sellerId).distinct().toList());
     }
 
+    List<String> sellerNames(java.util.Collection<Long> sellerIds) {
+        return snapshots.sellerNames(sellerIds);
+    }
+
     private static Outcome fail(CheckLog log, Check check, String reason, UUID snapshotId, MandateRow mandate) {
         log.fail(check);
         return new Outcome(check, reason, snapshotId, mandate, null);

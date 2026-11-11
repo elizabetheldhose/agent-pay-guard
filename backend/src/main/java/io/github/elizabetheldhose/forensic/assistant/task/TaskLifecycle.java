@@ -2,9 +2,9 @@ package io.github.elizabetheldhose.forensic.assistant.task;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.elizabetheldhose.forensic.assistant.task.AssistantRepository.AttemptState;
 import io.github.elizabetheldhose.forensic.assistant.task.AssistantRepository.EventRow;
 import io.github.elizabetheldhose.forensic.assistant.task.AssistantRepository.TaskRow;
-import io.github.elizabetheldhose.forensic.trust.crypto.Rupees;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -48,7 +48,7 @@ public class TaskLifecycle {
     /** Ends the task only if it is currently in one of the given states (cancel must not interrupt PAYING). */
     public boolean endFrom(UUID taskId, java.util.Collection<String> from, String state, String reason) {
         TaskRow task = repository.find(taskId).orElseThrow();
-        String summary = summarise(task, state, reason);
+        String summary = summarise(task, state, reason, paymentOf(task));
         if (!repository.finish(taskId, from, state, summary, "DONE".equals(state) ? null : reason, clock.instant())) {
             return false;
         }
@@ -78,13 +78,12 @@ public class TaskLifecycle {
      * Written by code from what actually happened (never from model text), so a manipulated model
      * cannot put words in the summary. Skipped and rejected items are always listed.
      */
-    String summarise(TaskRow task, String state, String reason) {
+    String summarise(TaskRow task, String state, String reason, AttemptState payment) {
         List<String> added = new ArrayList<>();
         List<String> addedAfterOk = new ArrayList<>();
         java.util.Set<String> approved = new java.util.HashSet<>();
         List<String[]> skippedItems = new ArrayList<>();   // {additionId, text}
         List<String> rejected = new ArrayList<>();
-        Long paid = null;
         for (EventRow event : repository.events(task.id(), 0)) {
             JsonNode data = parse(event.dataJson());
             switch (event.type()) {
@@ -104,11 +103,6 @@ public class TaskLifecycle {
                 case "REJECTED_BY_SCOPE" -> rejected.add(
                         (data.hasNonNull("name") ? data.get("name").asText() + ": " : "")
                                 + stripStop(data.path("reason").asText()));
-                case "PAYMENT" -> {
-                    if ("SUCCEEDED".equals(data.path("executionState").asText())) {
-                        paid = data.path("amountPaise").asLong();
-                    }
-                }
                 default -> {
                 }
             }
@@ -118,10 +112,16 @@ public class TaskLifecycle {
         StringBuilder out = new StringBuilder();
         if ("CANCELLED".equals(state)) {
             out.append("You cancelled this request.");
+        } else if (payment != null) {
+            // The payment part always comes from the stored payment state, never from a frozen event.
+            if ("FAILED".equals(state) && !PaymentText.settled(payment.state(), payment.executionState())
+                    && !isUnsettledReview(payment) && reason != null) {
+                out.append("I stopped: ").append(PaymentText.stripStop(reason)).append(". ");
+            }
+            out.append(PaymentText.sentence(payment.state(), payment.executionState(), payment.failedCheck(),
+                    payment.reason(), payment.amountPaise()));
         } else if ("FAILED".equals(state)) {
             out.append("I stopped: ").append(reason).append('.');
-        } else if (paid != null) {
-            out.append("Paid ").append(Rupees.format(paid)).append('.');
         } else {
             out.append("Finished.");
         }
@@ -140,9 +140,99 @@ public class TaskLifecycle {
         return out.toString();
     }
 
+    private static boolean isUnsettledReview(AttemptState payment) {
+        return "MANUAL_REVIEW".equals(payment.executionState()) || "UNKNOWN".equals(payment.executionState());
+    }
+
     /** Removes trailing full stops so a sentence can be embedded without a doubled "..". */
     private static String stripStop(String text) {
-        return text.replaceAll("[.\s]+$", "");
+        return PaymentText.stripStop(text);
+    }
+
+    /** The attempt's current stored state, or null when the task has no payment attempt. */
+    AttemptState paymentOf(TaskRow task) {
+        return task.attemptId() == null ? null
+                : repository.attemptState(task.attemptId(), task.userId()).orElse(null);
+    }
+
+    /**
+     * The summary as it is read now: rebuilt from the task's events and the payment's current stored state,
+     * so a payment that settles after the task ended (UNKNOWN or MANUAL_REVIEW, then SUCCEEDED) is never
+     * described by an old sentence. A task that has not finished keeps whatever is stored.
+     */
+    public String currentSummary(TaskRow task) {
+        if (!AssistantRepository.TERMINAL.contains(task.state())) {
+            return task.summary();
+        }
+        return summarise(task, task.state(), task.failReason(), paymentOf(task));
+    }
+
+    /** What the payment card shows for this task, read from the stored attempt right now (null: no payment). */
+    public Map<String, Object> paymentView(TaskRow task) {
+        AttemptState attempt = paymentOf(task);
+        return attempt == null ? null : paymentData(attempt, task.userId());
+    }
+
+    /** The PAYMENT event body, also used for the task's live payment view. */
+    public Map<String, Object> paymentData(AttemptState attempt, long userId) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("attemptId", attempt.id().toString());
+        data.put("gateState", attempt.state());
+        data.put("executionState", attempt.executionState());
+        data.put("failedCheck", attempt.failedCheck());
+        data.put("reason", attempt.reason());
+        data.put("amountPaise", attempt.amountPaise());
+        data.put("reasons", "NEEDS_USER".equals(attempt.state()) ? reasons(attempt.id(), userId) : List.of());
+        return data;
+    }
+
+    /**
+     * Why the gate asked the user, as [{code, sellerName}], read from the checks the gate stored in the
+     * ledger for this attempt. sellerName is null for a reason that is not about one seller (ASK_ABOVE).
+     */
+    public List<Map<String, Object>> reasons(UUID attemptId, long userId) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        String payload = repository.decisionPayload(attemptId, userId).orElse(null);
+        if (payload == null) {
+            return out;
+        }
+        JsonNode stored = parse(payload);
+        for (JsonNode check : stored.path("checks")) {
+            if (!"NEEDS_USER".equals(check.path("result").asText())) {
+                continue;
+            }
+            String name = check.path("check").asText();
+            String code = switch (name) {
+                case "SELLER_UNVERIFIED" -> "SELLER_UNVERIFIED";
+                case "SELLER" -> "NEW_SELLER";
+                case "ASK_ABOVE" -> "ASK_ABOVE";
+                default -> null;
+            };
+            if (code == null) {
+                continue;
+            }
+            JsonNode sellers = null;
+            for (JsonNode entry : stored.path("sellerReasons")) {
+                if (name.equals(entry.path("check").asText())) {
+                    sellers = entry.path("sellers");
+                }
+            }
+            if (sellers != null && sellers.isArray() && !sellers.isEmpty()) {
+                for (JsonNode seller : sellers) {
+                    out.add(reasonItem(code, seller.asText()));
+                }
+            } else {
+                out.add(reasonItem(code, null));
+            }
+        }
+        return out;
+    }
+
+    private static Map<String, Object> reasonItem(String code, String sellerName) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("code", code);
+        item.put("sellerName", sellerName);
+        return item;
     }
 
     private JsonNode parse(String text) {

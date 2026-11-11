@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Check, Send, ShieldCheck, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Check, Clock, Send, ShieldCheck, Sparkles, X } from "lucide-react";
 import { formatPaise } from "@/lib/api";
 import {
   AssistantRequestError,
@@ -18,8 +18,11 @@ import {
   useTaskEvents,
   type AssistantEvent,
   type AssistantStatus,
+  type CartReadyLine,
   type Task,
+  type TaskPayment,
 } from "@/lib/assistant";
+import { approvalReasons, paymentStatus, type PaymentStatus } from "@/lib/payment-status";
 import { approveAttempt, declineAttempt, TrustRequestError } from "@/lib/trust";
 
 // Matches docs/designs/AI assistant@2x.png: dark header with the remaining budget, the user's
@@ -35,36 +38,50 @@ function errorText(error: unknown) {
     : "Something went wrong. Please try again.";
 }
 
+// One amber look for every warning and block (skipped, blocked, payment held or declined).
+const AMBER_CARD = "bg-[#fff4de] text-[#6b4400]";
+
 interface Payment {
-  kind: "paying" | "paid" | "failed" | "blocked" | "waiting";
   attemptId: string | null;
-  text: string;
+  data: TaskPayment;
+  status: PaymentStatus;
 }
 
-function derivePayment(events: AssistantEvent[]): Payment | null {
+/**
+ * The payment card comes from stored state only. While the task runs that is the latest PAYMENT event;
+ * once the task has ended the live event stream is closed, so the server's current read of the attempt wins.
+ */
+function derivePayment(events: AssistantEvent[], task: Task | null): Payment | null {
   const last = [...events].reverse().find((e) => e.type === "PAYMENT");
-  if (!last) return null;
-  const { gateState, executionState, attemptId = null, reason, failedCheck } = last.data;
-  if (gateState === "REJECTED" || gateState === "EXPIRED") {
-    return { kind: "blocked", attemptId, text: reason ?? `Stopped by the ${failedCheck ?? "authorization"} check.` };
-  }
-  if (gateState === "NEEDS_USER") {
-    return { kind: "waiting", attemptId, text: reason ?? "InstantTrust needs your OK before paying." };
-  }
-  if (executionState === "SUCCEEDED") return { kind: "paid", attemptId, text: "Payment complete." };
-  if (executionState === "FAILED" || executionState === "MANUAL_REVIEW" || executionState === "CANCELLED") {
-    return {
-      kind: "failed",
-      attemptId,
-      text:
-        executionState === "FAILED"
-          ? "The payment failed. Your budget was returned."
-          : executionState === "CANCELLED"
-            ? "The payment was cancelled. Your budget was returned."
-            : "The payment needs a manual review.",
-    };
-  }
-  return { kind: "paying", attemptId, text: "Paying…" };
+  const ended = task !== null && TERMINAL_STATES.has(task.state);
+  const data: TaskPayment | null = ended && task?.payment ? task.payment : last ? last.data : (task?.payment ?? null);
+  if (!data) return null;
+  return { attemptId: data.attemptId ?? null, data, status: paymentStatus(data) };
+}
+
+function lineName(line: CartReadyLine) {
+  return line.productName ?? line.name ?? line.slug ?? "Item";
+}
+
+function PaymentIcon({ status }: { status: PaymentStatus }) {
+  if (status.icon === "success") return <Check size={20} aria-hidden="true" />;
+  if (status.icon === "clock") return <Clock size={20} aria-hidden="true" />;
+  if (status.icon === "declined") return <X size={20} aria-hidden="true" />;
+  if (status.icon === "warning") return <AlertTriangle size={20} aria-hidden="true" />;
+  return null;
+}
+
+function ItemList({ lines }: { lines: CartReadyLine[] }) {
+  if (lines.length === 0) return null;
+  return (
+    <ul className="mt-2 space-y-0.5 text-sm">
+      {lines.map((line, i) => (
+        <li key={`${line.slug ?? i}`}>
+          {line.quantity ?? line.qty ?? 1} × {lineName(line)}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 function StepIcon({ warn }: { warn: boolean }) {
@@ -183,15 +200,36 @@ export function AssistantView() {
     [events],
   );
   const cartReady = useMemo(() => [...events].reverse().find((e) => e.type === "CART_READY") ?? null, [events]);
-  const payment = useMemo(() => derivePayment(events), [events]);
+  const payment = useMemo(() => derivePayment(events, task), [events, task]);
   const failure = useMemo(() => events.find((e) => e.type === "FAILED") ?? null, [events]);
+  // The task's own summary is rebuilt by the server from the stored payment each time it is read; the
+  // summary inside the DONE event was written once at the end, so it is only a fallback.
   const finalSummary = useMemo(
-    () => events.find((e) => e.type === "DONE")?.data.summary ?? task?.summary ?? null,
+    () => task?.summary ?? events.find((e) => e.type === "DONE" || e.type === "FAILED")?.data.summary ?? null,
     [events, task],
   );
 
   const state = task?.state ?? null;
   const active = state !== null && !TERMINAL_STATES.has(state);
+
+  // The event stream closes when the task ends. A payment that is still confirming or under review can
+  // settle later, so keep reading the task until the payment is settled.
+  const watchPayment = Boolean(taskId) && state !== null && !active && payment !== null && !payment.status.settled;
+  useEffect(() => {
+    if (!watchPayment || !taskId) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      getTask(taskId)
+        .then((t) => {
+          if (!cancelled) setTask(t);
+        })
+        .catch(() => undefined);
+    }, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [watchPayment, taskId]);
 
   async function begin(run: () => Promise<Task>, text: string) {
     setBusy(true);
@@ -275,7 +313,8 @@ export function AssistantView() {
   const remaining = status?.mandate?.remainingThisWeekPaise;
   const ready = Boolean(status?.enabled && status.mandate);
   const pendingAdditions = (task?.pendingAdditions ?? []).filter((a) => a.state === "PENDING");
-  const gateWaiting = payment?.kind === "waiting" && state === "AWAITING_USER";
+  const gateWaiting = payment?.data.gateState === "NEEDS_USER" && state === "AWAITING_USER";
+  const cartLines = cartReady?.data.lines ?? [];
 
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-md flex-col bg-ground">
@@ -470,7 +509,20 @@ export function AssistantView() {
               <span className="rounded-full bg-lime px-3 py-1 text-ink">Needs your OK</span>
               <span className="text-ink">InstantTrust check</span>
             </p>
-            <p className="mt-3 text-[15px] leading-snug text-ink">{payment.text}</p>
+            <ul aria-label="Why InstantTrust is asking" className="mt-3 space-y-2">
+              {approvalReasons(payment.data.reasons, payment.data.reason).map((line) => (
+                <li key={line} className={`flex items-start gap-2 rounded-2xl p-3 text-[15px] leading-snug ${AMBER_CARD}`}>
+                  <AlertTriangle size={18} aria-hidden="true" className="mt-0.5 shrink-0" />
+                  <span className="font-semibold">{line}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-3 text-ink">
+              <p className="text-sm font-semibold text-muted">
+                What you would pay for{payment.data.amountPaise !== undefined ? ` · ${formatPaise(payment.data.amountPaise)}` : ""}
+              </p>
+              <ItemList lines={cartLines} />
+            </div>
             <div className="mt-3 grid grid-cols-2 gap-3">
               <button type="button" disabled={busy} onClick={() => void gateAction(payment.attemptId as string, true)} className={`${pill} bg-lime text-ink`}>
                 Approve
@@ -483,39 +535,34 @@ export function AssistantView() {
           </section>
         )}
 
-        {payment && payment.kind === "blocked" && (
-          <section role="status" className="rounded-[28px] bg-[#fde4e1] p-5 text-[#8a1c10]">
-            <p className="flex items-center gap-2 font-heading text-lg font-bold">
-              <AlertTriangle size={20} aria-hidden="true" /> Payment blocked by InstantTrust
-            </p>
-            <p className="mt-1 text-[15px] leading-snug">{payment.text}</p>
-          </section>
-        )}
-        {payment && payment.kind !== "waiting" && payment.kind !== "blocked" && (
+        {payment && !gateWaiting && payment.data.gateState !== "NEEDS_USER" && (
           <section
             role="status"
             aria-live="polite"
             className={`rounded-[28px] p-5 ${
-              payment.kind === "paid"
+              payment.status.tone === "success"
                 ? "bg-lime-tint text-success"
-                : payment.kind === "failed"
-                  ? "bg-[#fde4e1] text-[#8a1c10]"
+                : payment.status.tone === "amber"
+                  ? AMBER_CARD
                   : "bg-white text-ink"
             }`}
           >
-            <p className="font-heading text-lg font-bold">
-              {payment.kind === "paid" ? "Paid" : payment.kind === "failed" ? "Payment problem" : "Paying…"}
+            <p className="flex items-center gap-2 font-heading text-lg font-bold">
+              <PaymentIcon status={payment.status} /> {payment.status.title}
             </p>
-            <p className="mt-1 text-[15px] leading-snug">{payment.text}</p>
+            <p className="mt-1 text-[15px] leading-snug">{payment.status.text}</p>
+            {payment.data.gateState === "REJECTED" && <ItemList lines={cartLines} />}
           </section>
         )}
 
-        {state === "DONE" && finalSummary && (
+        {(state === "DONE" || (state === "FAILED" && payment)) && finalSummary && (
           <p className="rounded-[22px] bg-white p-4 text-[15px] leading-snug text-ink">{finalSummary}</p>
         )}
-        {(state === "FAILED" || failure) && (
-          <p role="alert" className="rounded-[22px] bg-[#fde4e1] p-4 text-[15px] leading-snug text-[#8a1c10]">
-            I couldn’t finish: {failure?.data.reason ?? failure?.data.text ?? task?.failReason ?? "something went wrong."}
+        {/* A payment that is held, confirming or under review is told by the payment card, never as "couldn't finish". */}
+        {(state === "FAILED" || failure) && !payment && (
+          <p role="alert" className={`flex items-start gap-2 rounded-[22px] p-4 text-[15px] leading-snug ${AMBER_CARD}`}>
+            <AlertTriangle size={18} aria-hidden="true" className="mt-0.5 shrink-0" />
+            <span>I couldn’t finish: {failure?.data.reason ?? failure?.data.text ?? task?.failReason ?? "something went wrong."}</span>
           </p>
         )}
         {state === "CANCELLED" && (
@@ -545,7 +592,7 @@ export function AssistantView() {
       <form
         ref={barRef}
         onSubmit={submit}
-        className="fixed inset-x-0 bottom-0 z-10 mx-auto flex w-full max-w-md items-center gap-3 border-t border-line bg-white px-5 py-4"
+        className="fixed inset-x-0 bottom-0 z-10 mx-auto flex w-full max-w-md items-center gap-3 border-t border-line bg-white px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
       >
         <label htmlFor="assistant-message" className="sr-only">
           Ask the assistant
@@ -557,7 +604,7 @@ export function AssistantView() {
           maxLength={500}
           disabled={!ready || active}
           placeholder={ready ? "Ask for anything, e.g. add curd" : "Set up the assistant first"}
-          className="min-h-12 min-w-0 flex-1 rounded-full bg-ground px-5 text-base text-ink placeholder:text-muted focus:outline-2 focus:outline-ink disabled:opacity-60"
+          className="min-h-12 min-w-0 flex-1 rounded-full bg-ground py-3 pl-5 pr-4 text-base text-ink placeholder:text-muted focus:outline-2 focus:outline-ink disabled:opacity-60"
         />
         <button
           type="submit"

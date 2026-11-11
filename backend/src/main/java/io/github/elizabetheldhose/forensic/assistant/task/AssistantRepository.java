@@ -307,6 +307,17 @@ public class AssistantRepository {
     public record AttemptState(UUID id, String state, String executionState, String failedCheck, String reason,
                                long amountPaise) {}
 
+    /** The gate's stored decision (ATTEMPT_DECIDED) for this attempt: its canonical JSON, with the per-check results. */
+    public Optional<String> decisionPayload(UUID attemptId, long userId) {
+        return jdbc.query("""
+                        SELECT payload_json FROM ledger_entry
+                        WHERE user_id = :userId AND type = 'ATTEMPT_DECIDED'
+                          AND payload_json::jsonb ->> 'attemptId' = :id
+                        ORDER BY seq DESC LIMIT 1
+                        """, new MapSqlParameterSource("id", attemptId.toString()).addValue("userId", userId),
+                (rs, n) -> rs.getString("payload_json")).stream().findFirst();
+    }
+
     public Optional<AttemptState> attemptState(UUID attemptId, long userId) {
         return jdbc.query("""
                         SELECT id, state, execution_state, failed_check, reason, amount_paise FROM payment_attempt

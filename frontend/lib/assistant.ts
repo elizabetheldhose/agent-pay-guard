@@ -37,6 +37,25 @@ export interface PendingAddition {
   state: "PENDING" | "APPROVED" | "DECLINED" | "CANCELLED";
 }
 
+/** Why the gate asked the user, from the checks it stored. sellerName is null when it is not about one seller. */
+export type PaymentReasonCode = "SELLER_UNVERIFIED" | "NEW_SELLER" | "ASK_ABOVE";
+
+export interface PaymentReason {
+  code: PaymentReasonCode;
+  sellerName: string | null;
+}
+
+/** The attempt's stored payment state, read live by the server (also what a PAYMENT event carries). */
+export interface TaskPayment {
+  attemptId?: string;
+  gateState?: "APPROVED" | "NEEDS_USER" | "REJECTED" | "EXPIRED";
+  executionState?: string | null;
+  failedCheck?: string | null;
+  reason?: string | null;
+  amountPaise?: number;
+  reasons?: PaymentReason[];
+}
+
 export interface Task {
   id: string;
   /** Optional: shown as the user bubble after a reload when the server returns it. */
@@ -46,6 +65,8 @@ export interface Task {
   summary: string | null;
   failReason: string | null;
   attemptId: string | null;
+  /** The payment's current stored state; null when the task has no payment. */
+  payment?: TaskPayment | null;
   pendingAdditions: PendingAddition[];
 }
 
@@ -98,6 +119,9 @@ export interface AssistantEventData {
   gateState?: "APPROVED" | "NEEDS_USER" | "REJECTED" | "EXPIRED";
   executionState?: string | null;
   failedCheck?: string | null;
+  amountPaise?: number;
+  /** NEEDS_USER only: one entry per reason (and seller), built by the backend from the stored ledger checks. */
+  reasons?: PaymentReason[];
   // STATE / DONE / FAILED
   state?: TaskState;
   summary?: string;

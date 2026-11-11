@@ -345,8 +345,8 @@ public class TaskService {
         List<AdditionDto> additions = repository.additions(task.id()).stream()
                 .map(a -> new AdditionDto(a.id(), a.slug(), a.name(), a.quantity(), a.pricePaise(), a.sellerName(),
                         a.state(), a.reason())).toList();
-        return new TaskDto(task.id(), task.state(), task.message(), scope, task.summary(), task.failReason(),
-                task.attemptId(), additions, new UsageDto(task.inputTokens(), task.outputTokens(),
+        return new TaskDto(task.id(), task.state(), task.message(), scope, lifecycle.currentSummary(task),
+                task.failReason(), task.attemptId(), lifecycle.paymentView(task), additions, new UsageDto(task.inputTokens(), task.outputTokens(),
                 task.costMicroUsd(), costs.inr(task.costMicroUsd())), task.createdAt());
     }
 }

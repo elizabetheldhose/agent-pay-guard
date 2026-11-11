@@ -426,6 +426,8 @@ public class ToolExecutor {
         event.put("failedCheck", decision.failedCheck());
         event.put("reason", decision.reason());
         event.put("amountPaise", snapshot.totalPaise());
+        event.put("reasons", "NEEDS_USER".equals(decision.state())
+                ? lifecycle.reasons(decision.attemptId(), ctx.userId) : java.util.List.of());
         switch (decision.state()) {
             case "APPROVED" -> {
                 repository.setAttempt(ctx.taskId, decision.attemptId());
