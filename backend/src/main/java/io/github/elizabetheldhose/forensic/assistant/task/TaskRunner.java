@@ -4,7 +4,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.elizabetheldhose.forensic.assistant.AssistantProperties;
-import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient;
 import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.LlmRequest;
 import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.LlmResponse;
 import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.Message;
@@ -35,7 +34,7 @@ import java.util.stream.Collectors;
 public class TaskRunner {
     private final AssistantProperties properties;
     private final AssistantRepository repository;
-    private final LlmClient llm;
+    private final MeteredLlm llm;
     private final ToolSchemas schemas;
     private final ToolExecutor tools;
     private final TaskLifecycle lifecycle;
@@ -44,7 +43,7 @@ public class TaskRunner {
     private final Clock clock;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
-    public TaskRunner(AssistantProperties properties, AssistantRepository repository, LlmClient llm,
+    public TaskRunner(AssistantProperties properties, AssistantRepository repository, MeteredLlm llm,
                       ToolSchemas schemas, ToolExecutor tools, TaskLifecycle lifecycle, TaskEventService events,
                       ObjectMapper json, Clock clock) {
         this.properties = properties;
@@ -115,9 +114,8 @@ public class TaskRunner {
                         + " seconds, so I stopped");
                 return;
             }
-            LlmResponse response = llm.generate(new LlmRequest(Phase.AGENT, taskId.toString(), Prompts.AGENT,
+            LlmResponse response = llm.call(taskId, new LlmRequest(Phase.AGENT, taskId.toString(), Prompts.AGENT,
                     List.copyOf(messages), schemas.definitions(), Map.of()));
-            lifecycle.recordUsage(taskId, response.usage());
             if (response.isFinal()) {
                 // A final message without finish(): treat it as finish.
                 tools.execute(ctx, new ToolCall("final", ToolSchemas.FINISH,

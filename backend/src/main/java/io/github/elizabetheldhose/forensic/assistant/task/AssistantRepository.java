@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -129,13 +130,46 @@ public class AssistantRepository {
                 new MapSqlParameterSource("id", id).addValue("max", max)) == 1;
     }
 
-    public void addUsage(UUID id, long inputTokens, long outputTokens, long costMicroUsd) {
+    /** Model calls made while running a user's task; counted by the app-wide daily budget. */
+    public static final String SOURCE_APP = "APP";
+    /** Model calls made by the evaluation runner; it keeps its own budget. */
+    public static final String SOURCE_EVAL = "EVAL";
+
+    /** One model call as stored; the task's totals are the sum of its calls. */
+    public record LlmCallRow(int seq, String source, String phase, String provider, String modelId,
+                             long inputTokens, long outputTokens, long costMicroUsd, Instant createdAt) {}
+
+    /** Records one model call and adds it to the task's totals, together or not at all. */
+    @Transactional
+    public void recordLlmCall(UUID taskId, String source, String phase, String provider, String modelId,
+                              long inputTokens, long outputTokens, long costMicroUsd, Instant now) {
+        jdbc.update("""
+                        INSERT INTO assistant_llm_call (task_id, seq, source, phase, provider, model_id, input_tokens,
+                                                        output_tokens, cost_micro_usd, created_at)
+                        VALUES (:id, (SELECT COALESCE(MAX(seq), 0) + 1 FROM assistant_llm_call WHERE task_id = :id),
+                                :source, :phase, :provider, :model, :in, :out, :cost, :now)
+                        """,
+                new MapSqlParameterSource("id", taskId).addValue("source", source).addValue("phase", phase)
+                        .addValue("provider", provider).addValue("model", modelId).addValue("in", inputTokens)
+                        .addValue("out", outputTokens).addValue("cost", costMicroUsd).addValue("now", utc(now)));
         jdbc.update("""
                         UPDATE assistant_task SET input_tokens = input_tokens + :in, output_tokens = output_tokens + :out,
                                                   est_cost_micro_usd = est_cost_micro_usd + :cost WHERE id = :id
                         """,
-                new MapSqlParameterSource("id", id).addValue("in", inputTokens).addValue("out", outputTokens)
+                new MapSqlParameterSource("id", taskId).addValue("in", inputTokens).addValue("out", outputTokens)
                         .addValue("cost", costMicroUsd));
+    }
+
+    /** The task's model calls in order; this is what the evaluation runner reads. */
+    public List<LlmCallRow> llmCalls(UUID taskId) {
+        return jdbc.query("""
+                        SELECT seq, source, phase, provider, model_id, input_tokens, output_tokens, cost_micro_usd,
+                               created_at FROM assistant_llm_call WHERE task_id = :id ORDER BY seq
+                        """,
+                new MapSqlParameterSource("id", taskId),
+                (rs, n) -> new LlmCallRow(rs.getInt("seq"), rs.getString("source"), rs.getString("phase"),
+                        rs.getString("provider"), rs.getString("model_id"), rs.getLong("input_tokens"),
+                        rs.getLong("output_tokens"), rs.getLong("cost_micro_usd"), instant(rs, "created_at")));
     }
 
     public void setAttempt(UUID id, UUID attemptId) {

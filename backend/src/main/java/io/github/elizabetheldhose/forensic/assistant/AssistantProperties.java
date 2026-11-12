@@ -25,8 +25,28 @@ public record AssistantProperties(
         @DefaultValue("10") int tasksPerHour,
         @DefaultValue("false") boolean devDemo,
         @DefaultValue("true") boolean reconcilerEnabled,
-        @DefaultValue Pricing pricing
+        @DefaultValue Pricing pricing,
+        @DefaultValue Llm llm
 ) {
+    /**
+     * Which model answers.
+     *
+     * @param provider        scripted (default; no network) or bedrock
+     * @param region          blank = the application's aws.region, the same region AwsConfig uses
+     * @param modelId         required when provider is bedrock
+     * @param maxOutputTokens upper bound on tokens the model may generate per call
+     */
+    public record Llm(
+            @DefaultValue("scripted") String provider,
+            @DefaultValue("") String region,
+            @DefaultValue("") String modelId,
+            @DefaultValue("1024") int maxOutputTokens
+    ) {
+        public boolean bedrock() {
+            return "bedrock".equals(provider);
+        }
+    }
+
     /** Model prices in USD per million tokens (Bedrock bills in USD); inrPerUsd is for display only. */
     public record Pricing(
             @DefaultValue("3.00") BigDecimal inputUsdPerMillion,

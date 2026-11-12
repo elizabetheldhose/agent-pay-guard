@@ -63,7 +63,7 @@ public class TaskService {
     private final AssistantRepository repository;
     private final ManagedAgentService managedAgents;
     private final MandateService mandates;
-    private final LlmClient llm;
+    private final MeteredLlm llm;
     private final ObjectProvider<ScriptedLlmClient> scripted;
     private final TaskRunner runner;
     private final TaskLifecycle lifecycle;
@@ -77,7 +77,7 @@ public class TaskService {
     private final Clock clock;
 
     public TaskService(AssistantProperties properties, AssistantRepository repository,
-                       ManagedAgentService managedAgents, MandateService mandates, LlmClient llm,
+                       ManagedAgentService managedAgents, MandateService mandates, MeteredLlm llm,
                        ObjectProvider<ScriptedLlmClient> scripted, TaskRunner runner, TaskLifecycle lifecycle,
                        TaskEventService events, AssistantLedger ledger, CostEstimator costs, CartService carts,
                        AttemptApprovalService approvals, ToolSchemas schemas, ObjectMapper json, Clock clock) {
@@ -188,9 +188,8 @@ public class TaskService {
                     .put("category", u.categorySlug()).put("usualQuantity", u.usualQuantity()));
             String prompt = "User request: " + message + "\n\nTrusted data about this user: " + trusted;
 
-            LlmResponse response = llm.generate(new LlmRequest(Phase.INTENT, id.toString(), Prompts.INTENT,
+            LlmResponse response = llm.call(id, new LlmRequest(Phase.INTENT, id.toString(), Prompts.INTENT,
                     List.of(Message.user(prompt)), List.of(scopeTool()), facts));
-            lifecycle.recordUsage(id, response.usage());
             ToolCall call = response.toolCalls() == null ? null : response.toolCalls().stream()
                     .filter(c -> LlmClient.SUBMIT_SCOPE.equals(c.name())).findFirst().orElse(null);
             if (call == null) {

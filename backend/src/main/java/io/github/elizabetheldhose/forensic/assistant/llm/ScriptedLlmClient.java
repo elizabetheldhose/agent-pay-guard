@@ -25,7 +25,7 @@ import java.util.function.Supplier;
  * Every request it receives is recorded, so tests can assert on what a model would have seen.</p>
  */
 @Component
-@ConditionalOnProperty(name = "limely.assistant.llm", havingValue = "scripted", matchIfMissing = true)
+@ConditionalOnProperty(name = "limely.assistant.llm.provider", havingValue = "scripted", matchIfMissing = true)
 public class ScriptedLlmClient implements LlmClient {
     private final ObjectMapper json;
     private final Deque<Script> queue = new ArrayDeque<>();

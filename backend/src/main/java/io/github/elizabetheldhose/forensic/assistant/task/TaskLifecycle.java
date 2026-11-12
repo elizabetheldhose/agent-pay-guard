@@ -21,23 +21,15 @@ public class TaskLifecycle {
     private final TaskEventService events;
     private final AssistantLedger ledger;
     private final ObjectMapper json;
-    private final CostEstimator costs;
     private final Clock clock;
 
     public TaskLifecycle(AssistantRepository repository, TaskEventService events, AssistantLedger ledger,
-                         ObjectMapper json, CostEstimator costs, Clock clock) {
-        this.costs = costs;
+                         ObjectMapper json, Clock clock) {
         this.repository = repository;
         this.events = events;
         this.ledger = ledger;
         this.json = json;
         this.clock = clock;
-    }
-
-    /** Adds one model call's tokens and estimated cost to the task. */
-    public void recordUsage(UUID taskId, io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.Usage usage) {
-        repository.addUsage(taskId, usage.inputTokens(), usage.outputTokens(),
-                costs.microUsd(usage.inputTokens(), usage.outputTokens()));
     }
 
     /** @return true if this call ended the task (false if it had already ended) */

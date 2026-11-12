@@ -202,7 +202,9 @@ placed in a prompt or tool result (`AssistantSecretsTest` scans responses, event
 | `LIMELY_AGENT_KEY_ENCRYPTION_KEY` | **Required when enabled** (startup fails without it): base64 of 32 random bytes, `openssl rand -base64 32`. |
 | `limely.assistant.max-tool-calls` / `max-duration` | 15 tool calls / 90 s per task. |
 | `limely.assistant.tasks-per-hour` | 10 tasks per user per hour. |
-| `limely.assistant.pricing.*` | Model prices in USD per million tokens; `inr-per-usd` is display only. Cost is stored as micro-USD. |
+| `limely.assistant.llm.provider` | `scripted` (default, no network) or `bedrock`. The old single key `limely.assistant.llm` fails startup. |
+| `limely.assistant.llm.region` / `.model-id` / `.max-output-tokens` | Bedrock only. Region blank = `aws.region`; model id required; output cap defaults to 1024. Credentials come only from the AWS default chain (e.g. `AWS_PROFILE`). |
+| `limely.assistant.pricing.*` | Model prices in USD per million tokens; `inr-per-usd` is display only. With `bedrock`, both prices must be set explicitly (startup fails otherwise). Every model call is stored in `assistant_llm_call` with its tokens and cost; cost is micro-USD. |
 | `limely.assistant.dev-demo` | Enables `POST /api/assistant/tasks/dev-demo` (the scripted demo). Dev only. |
 
 > **Production uses a KMS.** An environment variable holds the key-encryption key only so the feature works
