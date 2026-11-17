@@ -95,6 +95,8 @@ export function getCategories(): Promise<CategoryDto[]> {
 export function getProducts(
   options: {
     category?: string;
+    /** Search text (2 to 64 characters). With it, the backend ranks by relevance and ignores sort. */
+    q?: string;
     sort?: "popular" | "price_asc" | "price_desc";
     page?: number;
     size?: number;
@@ -102,6 +104,7 @@ export function getProducts(
 ): Promise<ProductPageDto> {
   const query = new URLSearchParams();
   if (options.category) query.set("category", options.category);
+  if (options.q) query.set("q", options.q);
   query.set("sort", options.sort ?? "popular");
   query.set("page", String(options.page ?? 0));
   query.set("size", String(options.size ?? 20));

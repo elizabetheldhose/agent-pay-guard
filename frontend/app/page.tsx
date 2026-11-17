@@ -2,7 +2,6 @@ import Link from "next/link";
 import {
   ArrowRight,
   MapPin,
-  Search,
   ShoppingBasket,
   Sparkles,
   UserRound,
@@ -11,6 +10,7 @@ import { AssistantFab } from "@/components/assistant-fab";
 import { CartBar } from "@/components/cart/cart-bar";
 import { CatalogError } from "@/components/catalog-error";
 import { ProductRail } from "@/components/product-rail";
+import { SearchBox } from "@/components/search/search-box";
 import { StoreNavigation } from "@/components/store-navigation";
 import { getCategories, getProducts } from "@/lib/api";
 
@@ -64,25 +64,7 @@ export default async function HomePage() {
           </span>
         </div>
 
-        <label className="mt-5 flex min-h-12 items-center gap-3 rounded-2xl border border-line bg-white px-4 shadow-sm focus-within:ring-2 focus-within:ring-ink">
-          <Search
-            size={19}
-            className="shrink-0 text-muted"
-            aria-hidden="true"
-          />
-          <span className="sr-only">Search groceries</span>
-          <input
-            type="search"
-            placeholder="Search fruits, milk, snacks..."
-            className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-muted"
-          />
-          <kbd
-            aria-hidden="true"
-            className="hidden rounded-md bg-ground px-2 py-1 text-[10px] text-muted sm:inline"
-          >
-            ⌘ K
-          </kbd>
-        </label>
+        <SearchBox />
       </header>
 
       <section
