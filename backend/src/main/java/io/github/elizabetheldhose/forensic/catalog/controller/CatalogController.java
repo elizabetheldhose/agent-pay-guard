@@ -33,10 +33,11 @@ public class CatalogController {
     @GetMapping("/products")
     public ProductPageDto products(
             @RequestParam(required = false) String category,
+            @RequestParam(required = false) String q,
             @RequestParam(defaultValue = "popular") String sort,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size) {
-        return catalogService.getProducts(category, sort, page, size);
+        return catalogService.getProducts(category, q, sort, page, size);
     }
 
     @GetMapping("/products/{slug}")

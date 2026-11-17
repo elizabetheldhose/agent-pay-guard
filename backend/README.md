@@ -28,6 +28,17 @@ The dev profile imports `../.env`, runs Flyway, validates the schema with Hibern
 - `GET /api/products?category=fruits&sort=popular&page=0&size=20` (`sort`: `popular`, `price_asc`, `price_desc`; `size` 1–50)
 - `GET /api/products/{slug}`
 
+### Search (`q`)
+
+`GET /api/products?q=tomoto&category=vegetables&page=0&size=6` searches product name and category name (never descriptions, which are seller-written text). It combines with `category` and paging.
+
+- `q` is trimmed and must be 2 to 64 characters, with no control characters; otherwise 400. Leave `q` out for the normal listing.
+- A product matches when its name or category name starts with the text, has a word that does, or is close by trigram `word_similarity` (PostgreSQL `pg_trgm`, threshold 0.35, so "tomoto" finds "Tomato"). `%`, `_` and `\` are matched as plain text.
+- Order: name-prefix matches first, then similarity, then popularity (rating count, rating), then id. **`sort` is ignored when `q` is present** (an invalid `sort` is still a 400).
+- Out-of-stock products are returned (stock 0); inactive ones are not.
+- The threshold is applied with `set_config(..., true)`, which lasts one transaction, so the setting and both queries run inside one `@Transactional(readOnly = true)` method (`ProductSearchRepository.search`). Migration `V9__product_search_trigram.sql` creates the extension (trusted since PostgreSQL 13) and the GIN indexes.
+- Migration numbering: search took V9, so Stage 1b's `assistant_llm_call.timed_out` migration is now **V10**.
+
 Only active products are returned. Money values are integer paise. Invalid query values return RFC 7807 400 responses; missing or inactive product slugs return RFC 7807 404 responses.
 
 ## Guest cart endpoints

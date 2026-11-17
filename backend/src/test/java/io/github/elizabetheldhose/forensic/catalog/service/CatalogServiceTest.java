@@ -4,6 +4,7 @@ import io.github.elizabetheldhose.forensic.catalog.entity.CategoryEntity;
 import io.github.elizabetheldhose.forensic.catalog.entity.ProductEntity;
 import io.github.elizabetheldhose.forensic.catalog.repository.CategoryRepository;
 import io.github.elizabetheldhose.forensic.catalog.repository.ProductRepository;
+import io.github.elizabetheldhose.forensic.catalog.repository.ProductSearchRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -26,11 +27,12 @@ import static org.mockito.Mockito.when;
 class CatalogServiceTest {
     @Mock private CategoryRepository categoryRepository;
     @Mock private ProductRepository productRepository;
+    @Mock private ProductSearchRepository searchRepository;
     private CatalogService service;
 
     @BeforeEach
     void setUp() {
-        service = new CatalogService(categoryRepository, productRepository);
+        service = new CatalogService(categoryRepository, productRepository, searchRepository);
     }
 
     @Test
@@ -44,7 +46,7 @@ class CatalogServiceTest {
                     return new PageImpl<>(List.of(product), pageable, 1);
                 });
 
-        var result = service.getProducts("fruits", "popular", 2, 8);
+        var result = service.getProducts("fruits", null, "popular", 2, 8);
 
         assertEquals(2, result.page());
         assertEquals(8, result.size());
@@ -60,7 +62,7 @@ class CatalogServiceTest {
             return new PageImpl<>(List.of(), pageable, 0);
         });
 
-        service.getProducts(null, "popular", 0, 20);
+        service.getProducts(null, null, "popular", 0, 20);
 
         var captor = org.mockito.ArgumentCaptor.forClass(org.springframework.data.domain.Pageable.class);
         verify(productRepository).findAllByActiveTrue(captor.capture());
@@ -76,7 +78,7 @@ class CatalogServiceTest {
             return new PageImpl<>(List.of(), pageable, 0);
         });
 
-        service.getProducts(null, "Discount", 1, 8);
+        service.getProducts(null, null, "Discount", 1, 8);
 
         var captor = org.mockito.ArgumentCaptor.forClass(org.springframework.data.domain.Pageable.class);
         verify(productRepository).findDiscounted(captor.capture());
@@ -93,19 +95,65 @@ class CatalogServiceTest {
             return new PageImpl<>(List.of(), pageable, 0);
         });
 
-        service.getProducts("fruits", "discount", 0, 20);
+        service.getProducts("fruits", null, "discount", 0, 20);
 
         verify(productRepository).findDiscountedInCategory(eq("fruits"), any());
     }
 
     @Test
     void rejectsUnknownAndMissingSort() {
-        assertThrows(RuntimeException.class, () -> service.getProducts(null, "cheapest", 0, 20));
-        assertThrows(RuntimeException.class, () -> service.getProducts(null, null, 0, 20));
+        assertThrows(RuntimeException.class, () -> service.getProducts(null, null, "cheapest", 0, 20));
+        assertThrows(RuntimeException.class, () -> service.getProducts(null, null, null, 0, 20));
     }
 
     @Test
     void rejectsPageSizesAboveMaximum() {
-        assertThrows(RuntimeException.class, () -> service.getProducts(null, "popular", 0, 51));
+        assertThrows(RuntimeException.class, () -> service.getProducts(null, null, "popular", 0, 51));
+    }
+
+    @Test
+    void searchTrimsTheQueryAndBuildsThePageFromTheTotal() {
+        when(searchRepository.search("tomato", "vegetables", 1, 6))
+                .thenReturn(new ProductSearchRepository.Found(List.of(), 13));
+
+        var result = service.getProducts("vegetables", "  tomato  ", "popular", 1, 6);
+
+        assertEquals(1, result.page());
+        assertEquals(6, result.size());
+        assertEquals(13, result.totalElements());
+        assertEquals(3, result.totalPages());
+        assertFalse(result.first());
+        assertFalse(result.last());
+        verify(productRepository, never()).findAllByActiveTrue(any());
+    }
+
+    @Test
+    void searchIgnoresSortButStillValidatesIt() {
+        when(searchRepository.search("milk", null, 0, 20)).thenReturn(new ProductSearchRepository.Found(List.of(), 0));
+
+        assertDoesNotThrow(() -> service.getProducts(null, "milk", "price_desc", 0, 20));
+        assertDoesNotThrow(() -> service.getProducts(null, "milk", "discount", 0, 20));
+        assertThrows(RuntimeException.class, () -> service.getProducts(null, "milk", "cheapest", 0, 20));
+        verify(productRepository, never()).findDiscounted(any());
+    }
+
+    @Test
+    void searchTextLengthIsCheckedAfterTrimming() {
+        when(searchRepository.search(any(), any(), eq(0), eq(20))).thenReturn(new ProductSearchRepository.Found(List.of(), 0));
+
+        assertThrows(RuntimeException.class, () -> service.getProducts(null, "a", "popular", 0, 20));
+        assertThrows(RuntimeException.class, () -> service.getProducts(null, "  a  ", "popular", 0, 20));
+        assertThrows(RuntimeException.class, () -> service.getProducts(null, "   ", "popular", 0, 20));
+        assertThrows(RuntimeException.class, () -> service.getProducts(null, "", "popular", 0, 20));
+        assertThrows(RuntimeException.class, () -> service.getProducts(null, "x".repeat(65), "popular", 0, 20));
+        assertDoesNotThrow(() -> service.getProducts(null, "ab", "popular", 0, 20));
+        assertDoesNotThrow(() -> service.getProducts(null, "x".repeat(64), "popular", 0, 20));
+        assertDoesNotThrow(() -> service.getProducts(null, " " + "x".repeat(64) + " ", "popular", 0, 20));
+    }
+
+    @Test
+    void searchRejectsControlCharactersWhichPostgresCannotStore() {
+        assertThrows(RuntimeException.class, () -> service.getProducts(null, "to" + (char) 0 + "mato", "popular", 0, 20));
+        verify(searchRepository, never()).search(any(), any(), eq(0), eq(20));
     }
 }

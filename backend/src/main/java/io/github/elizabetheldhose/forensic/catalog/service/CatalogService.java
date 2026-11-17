@@ -10,6 +10,7 @@ import io.github.elizabetheldhose.forensic.catalog.exception.InvalidCatalogQuery
 import io.github.elizabetheldhose.forensic.catalog.exception.ProductNotFoundException;
 import io.github.elizabetheldhose.forensic.catalog.repository.CategoryRepository;
 import io.github.elizabetheldhose.forensic.catalog.repository.ProductRepository;
+import io.github.elizabetheldhose.forensic.catalog.repository.ProductSearchRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -24,14 +25,19 @@ import java.util.Locale;
 @Transactional(readOnly = true)
 public class CatalogService {
     private static final int MAX_PAGE_SIZE = 50;
+    static final int MIN_QUERY_LENGTH = 2;
+    static final int MAX_QUERY_LENGTH = 64;
     private static final String SORT_MESSAGE = "sort must be one of popular, price_asc, price_desc, or discount.";
 
     private final CategoryRepository categoryRepository;
     private final ProductRepository productRepository;
+    private final ProductSearchRepository searchRepository;
 
-    public CatalogService(CategoryRepository categoryRepository, ProductRepository productRepository) {
+    public CatalogService(CategoryRepository categoryRepository, ProductRepository productRepository,
+                          ProductSearchRepository searchRepository) {
         this.categoryRepository = categoryRepository;
         this.productRepository = productRepository;
+        this.searchRepository = searchRepository;
     }
 
     public List<CategoryDto> getCategories() {
@@ -41,7 +47,11 @@ public class CatalogService {
                 .toList();
     }
 
-    public ProductPageDto getProducts(String category, String sort, int page, int size) {
+    /**
+     * @param q optional search text. When present the results are ranked by relevance and {@code sort} is
+     *          validated but otherwise ignored.
+     */
+    public ProductPageDto getProducts(String category, String q, String sort, int page, int size) {
         if (page < 0) {
             throw new InvalidCatalogQueryException("page must be zero or greater.");
         }
@@ -50,6 +60,17 @@ public class CatalogService {
         }
         if (category != null && category.isBlank()) {
             throw new InvalidCatalogQueryException("category must not be blank.");
+        }
+
+        if (q != null) {
+            String query = validateSearchText(q);
+            if (!isDiscountSort(sort)) {
+                parseSort(sort); // still validated, so a typo in sort is not silently accepted
+            }
+            var found = searchRepository.search(query, category, page, size);
+            int totalPages = (int) ((found.total() + size - 1) / size);
+            return new ProductPageDto(found.items(), page, size, found.total(), totalPages, page == 0,
+                    page + 1 >= totalPages);
         }
 
         Page<ProductEntity> result;
@@ -75,6 +96,18 @@ public class CatalogService {
         ProductEntity product = productRepository.findBySlugAndActiveTrue(slug)
                 .orElseThrow(() -> new ProductNotFoundException(slug));
         return toDetailDto(product);
+    }
+
+    private static String validateSearchText(String q) {
+        String query = q.strip();
+        if (query.length() < MIN_QUERY_LENGTH || query.length() > MAX_QUERY_LENGTH) {
+            throw new InvalidCatalogQueryException(
+                    "q must be between " + MIN_QUERY_LENGTH + " and " + MAX_QUERY_LENGTH + " characters.");
+        }
+        if (query.chars().anyMatch(Character::isISOControl)) {
+            throw new InvalidCatalogQueryException("q must not contain control characters.");
+        }
+        return query;
     }
 
     private static boolean isDiscountSort(String sort) {
