@@ -100,6 +100,54 @@ class CatalogIntegrationTest {
     }
 
     @Test
+    void discountSortRanksByPercentOffThenSavingThenId() throws Exception {
+        SellerEntity seller = sellerRepository.findAll().getFirst();
+        CategoryEntity deals = categoryRepository.save(new CategoryEntity("deals", "Deals", 3));
+        // Saved out of rank order on purpose. Percent off is (mrp - price) / mrp.
+        productRepository.save(deal("forty-pct-small", 300, 500, 5, true, deals, seller));      // 40%, saves 200
+        productRepository.save(deal("twenty-five-pct-big", 9000, 12000, 5, true, deals, seller)); // 25%, saves 3000
+        productRepository.save(deal("forty-pct-large", 600, 1000, 5, true, deals, seller));     // 40%, saves 400
+        productRepository.save(deal("forty-pct-mid-first", 450, 750, 5, true, deals, seller));  // 40%, saves 300
+        productRepository.save(deal("fifty-pct-cheap", 100, 200, 5, true, deals, seller));      // 50%, saves 100
+        productRepository.save(deal("forty-pct-mid-second", 450, 750, 5, true, deals, seller)); // same as above: id decides
+        // None of these may appear.
+        productRepository.save(deal("no-mrp", 100, null, 5, true, deals, seller));
+        productRepository.save(deal("no-discount", 500, 500, 5, true, deals, seller));
+        productRepository.save(deal("mrp-below-price", 500, 400, 5, true, deals, seller));
+        productRepository.save(deal("sold-out", 100, 1000, 0, true, deals, seller));
+        productRepository.save(deal("inactive", 100, 1000, 5, false, deals, seller));
+
+        mockMvc.perform(get("/api/products").param("category", "deals").param("sort", "discount"))
+                .andExpect(status().isOk())
+                // A cheap item with a higher percent beats an expensive item with a bigger saving.
+                .andExpect(jsonPath("$.content[*].slug", contains("fifty-pct-cheap", "forty-pct-large",
+                        "forty-pct-mid-first", "forty-pct-mid-second", "forty-pct-small", "twenty-five-pct-big")))
+                .andExpect(jsonPath("$.totalElements").value(6));
+
+        // Stable paging: the second page continues exactly where the first stopped.
+        mockMvc.perform(get("/api/products").param("category", "deals").param("sort", "DISCOUNT")
+                        .param("size", "2").param("page", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[*].slug", contains("forty-pct-mid-first", "forty-pct-mid-second")))
+                .andExpect(jsonPath("$.totalPages").value(3));
+    }
+
+    @Test
+    void discountSortWithoutACategoryCoversTheWholeCatalogAndSkipsInactiveProducts() throws Exception {
+        // From the shared fixtures (mrp = price + 1000): tomato 25%, banana 16.7%, apple 7.7%.
+        mockMvc.perform(get("/api/products").param("sort", "discount"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[*].slug", contains("tomato", "banana", "apple")));
+    }
+
+    @Test
+    void unknownSortIsRejectedAndTheMessageListsDiscount() throws Exception {
+        mockMvc.perform(get("/api/products").param("sort", "cheapest"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(containsString("discount")));
+    }
+
+    @Test
     void appliesPagingAndRejectsOversizedPage() throws Exception {
         mockMvc.perform(get("/api/products").param("category", "fruits").param("size", "1").param("page", "1"))
                 .andExpect(status().isOk())
@@ -133,6 +181,12 @@ class CatalogIntegrationTest {
         mockMvc.perform(get("/api/products").param("category", "fruits"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[0].description").doesNotExist());
+    }
+
+    private ProductEntity deal(String slug, int pricePaise, Integer mrpPaise, int stockQty, boolean active,
+                               CategoryEntity category, SellerEntity seller) {
+        return new ProductEntity(slug, slug, "Description", category, seller,
+                "1 kg", pricePaise, mrpPaise, null, stockQty, new BigDecimal("4.5"), 1, active);
     }
 
     private ProductEntity product(String slug, String name, CategoryEntity category, SellerEntity seller,

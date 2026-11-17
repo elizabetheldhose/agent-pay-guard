@@ -8,6 +8,8 @@ import io.github.elizabetheldhose.forensic.auth.service.NotSignedInException;
 import io.github.elizabetheldhose.forensic.auth.service.UserService;
 import io.github.elizabetheldhose.forensic.cart.session.ShopperSessionService;
 import io.github.elizabetheldhose.forensic.cart.session.ShopperSessionService.Lookup;
+import io.github.elizabetheldhose.forensic.catalog.dto.ProductListDto;
+import io.github.elizabetheldhose.forensic.trust.payment.ReorderQueryService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.CacheControl;
@@ -18,18 +20,26 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 /** The signed-in shopper's profile. Every endpoint answers 401 for guests. */
 @RestController
 @RequestMapping("/api/me")
 public class MeController {
+    private static final int REORDER_DEFAULT = 8;
+    private static final int REORDER_MAX = 20;
+
     private final UserService users;
     private final ShopperSessionService sessions;
+    private final ReorderQueryService reorder;
 
-    public MeController(UserService users, ShopperSessionService sessions) {
+    public MeController(UserService users, ShopperSessionService sessions, ReorderQueryService reorder) {
         this.users = users;
         this.sessions = sessions;
+        this.reorder = reorder;
     }
 
     @GetMapping
@@ -46,6 +56,17 @@ public class MeController {
     public ResponseEntity<AddressDto> addAddress(@Valid @RequestBody NewAddress body, HttpServletRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
                 .body(users.addAddress(userId(request), body));
+    }
+
+    /**
+     * Products this user has paid for, most recent first. The user always comes from the session,
+     * never from a parameter, so nobody can read another shopper's purchases.
+     */
+    @GetMapping("/reorder")
+    public ResponseEntity<List<ProductListDto>> reorder(@RequestParam(defaultValue = "" + REORDER_DEFAULT) int limit,
+                                                        HttpServletRequest request) {
+        long userId = userId(request);
+        return ok(reorder.recentProducts(userId, Math.max(1, Math.min(limit, REORDER_MAX))));
     }
 
     private long userId(HttpServletRequest request) {

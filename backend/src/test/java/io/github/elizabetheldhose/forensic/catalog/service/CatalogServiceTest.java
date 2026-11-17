@@ -18,6 +18,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -66,6 +67,41 @@ class CatalogServiceTest {
         assertEquals(PageRequest.of(0, 20, captor.getValue().getSort()), captor.getValue());
         assertEquals(List.of("ratingCount: DESC", "rating: DESC", "name: ASC", "id: ASC"),
                 captor.getValue().getSort().stream().map(order -> order.getProperty() + ": " + order.getDirection()).toList());
+    }
+
+    @Test
+    void discountSortUsesTheDiscountQueryWithAnUnsortedPageable() {
+        when(productRepository.findDiscounted(any())).thenAnswer(call -> {
+            var pageable = call.getArgument(0, org.springframework.data.domain.Pageable.class);
+            return new PageImpl<>(List.of(), pageable, 0);
+        });
+
+        service.getProducts(null, "Discount", 1, 8);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(org.springframework.data.domain.Pageable.class);
+        verify(productRepository).findDiscounted(captor.capture());
+        // The ranking lives in the query, so the Pageable carries no sort of its own.
+        assertEquals(PageRequest.of(1, 8), captor.getValue());
+        assertTrue(captor.getValue().getSort().isUnsorted());
+        verify(productRepository, never()).findAllByActiveTrue(any());
+    }
+
+    @Test
+    void discountSortWithACategoryUsesTheCategoryQuery() {
+        when(productRepository.findDiscountedInCategory(eq("fruits"), any())).thenAnswer(call -> {
+            var pageable = call.getArgument(1, org.springframework.data.domain.Pageable.class);
+            return new PageImpl<>(List.of(), pageable, 0);
+        });
+
+        service.getProducts("fruits", "discount", 0, 20);
+
+        verify(productRepository).findDiscountedInCategory(eq("fruits"), any());
+    }
+
+    @Test
+    void rejectsUnknownAndMissingSort() {
+        assertThrows(RuntimeException.class, () -> service.getProducts(null, "cheapest", 0, 20));
+        assertThrows(RuntimeException.class, () -> service.getProducts(null, null, 0, 20));
     }
 
     @Test

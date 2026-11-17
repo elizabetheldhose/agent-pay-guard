@@ -24,6 +24,7 @@ import java.util.Locale;
 @Transactional(readOnly = true)
 public class CatalogService {
     private static final int MAX_PAGE_SIZE = 50;
+    private static final String SORT_MESSAGE = "sort must be one of popular, price_asc, price_desc, or discount.";
 
     private final CategoryRepository categoryRepository;
     private final ProductRepository productRepository;
@@ -51,11 +52,19 @@ public class CatalogService {
             throw new InvalidCatalogQueryException("category must not be blank.");
         }
 
-        Sort ordering = parseSort(sort);
-        Pageable pageable = PageRequest.of(page, size, ordering);
-        Page<ProductEntity> result = category == null
-                ? productRepository.findAllByActiveTrue(pageable)
-                : productRepository.findAllByActiveTrueAndCategory_Slug(category, pageable);
+        Page<ProductEntity> result;
+        if (isDiscountSort(sort)) {
+            // Ordering (percent off, saving, id) is fixed inside the query, so the Pageable is unsorted.
+            Pageable pageable = PageRequest.of(page, size);
+            result = category == null
+                    ? productRepository.findDiscounted(pageable)
+                    : productRepository.findDiscountedInCategory(category, pageable);
+        } else {
+            Pageable pageable = PageRequest.of(page, size, parseSort(sort));
+            result = category == null
+                    ? productRepository.findAllByActiveTrue(pageable)
+                    : productRepository.findAllByActiveTrueAndCategory_Slug(category, pageable);
+        }
 
         List<ProductListDto> items = result.getContent().stream().map(this::toListDto).toList();
         return new ProductPageDto(items, result.getNumber(), result.getSize(), result.getTotalElements(),
@@ -68,17 +77,20 @@ public class CatalogService {
         return toDetailDto(product);
     }
 
+    private static boolean isDiscountSort(String sort) {
+        return sort != null && "discount".equals(sort.toLowerCase(Locale.ROOT));
+    }
+
     private Sort parseSort(String sort) {
         if (sort == null) {
-            throw new InvalidCatalogQueryException("sort must be one of popular, price_asc, or price_desc.");
+            throw new InvalidCatalogQueryException(SORT_MESSAGE);
         }
         return switch (sort.toLowerCase(Locale.ROOT)) {
             case "popular" -> Sort.by(Sort.Order.desc("ratingCount"), Sort.Order.desc("rating"),
                     Sort.Order.asc("name"), Sort.Order.asc("id"));
             case "price_asc" -> Sort.by(Sort.Order.asc("pricePaise"), Sort.Order.asc("id"));
             case "price_desc" -> Sort.by(Sort.Order.desc("pricePaise"), Sort.Order.asc("id"));
-            default -> throw new InvalidCatalogQueryException(
-                    "sort must be one of popular, price_asc, or price_desc.");
+            default -> throw new InvalidCatalogQueryException(SORT_MESSAGE);
         };
     }
 
