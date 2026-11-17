@@ -57,7 +57,7 @@
     <text x="235" y="156">Load Balancer</text><text x="235" y="173" fill="#57606a">api.disputelens.dev</text>
     <text x="425" y="156">EC2: Spring Boot</text><text x="425" y="173" fill="#57606a">backend API</text>
     <text x="630" y="62">OpenSearch</text><text x="630" y="78" fill="#57606a">searchable evidence</text>
-    <text x="630" y="156">Bedrock Nova Pro</text><text x="630" y="173" fill="#57606a">AI answers</text>
+    <text x="630" y="156">Bedrock Nova 2 Lite</text><text x="630" y="173" fill="#57606a">AI answers</text>
     <text x="235" y="272">ACM certificate</text><text x="235" y="288" fill="#57606a">HTTPS identity</text>
     <text x="425" y="272">S3 evidence bucket</text><text x="425" y="288" fill="#57606a">uploaded files</text>
     <text x="630" y="272">Lambda</text><text x="630" y="288" fill="#57606a">mask, embed, index</text>
@@ -101,7 +101,7 @@
   <li>The investigator types a question for a case. The UI calls <code>POST /api/v1/forensics/chat</code> on the backend.</li>
   <li><b>Retrieve:</b> the backend queries OpenSearch for documents with that <code>caseId</code>, ranked by how well the content matches the question (up to 20 hits).</li>
   <li><b>Augment:</b> it builds a system prompt that contains the case ID and the ranked evidence excerpts, with a size limit per excerpt.</li>
-  <li><b>Generate:</b> it calls Bedrock <b>Nova Pro</b> (<code>apac.amazon.nova-pro-v1:0</code>) using ConverseStream.</li>
+  <li><b>Generate:</b> it calls Bedrock <b>Nova 2 Lite</b> (<code>global.amazon.nova-2-lite-v1:0</code>) using ConverseStream.</li>
   <li>Tokens are sent back to the browser as they are produced (Server-Sent Events), so the answer appears word by word. This is why the load balancer idle timeout is set to 120 seconds.</li>
 </ol>
 <div class="box warn"><b>Worth knowing:</b> the Lambda stores a vector for every document, but the backend currently searches by text matching on the <code>content</code> field, not by vector similarity. It works, but the stored vectors are not yet being used for search. That is an optional future improvement.</div>
@@ -111,7 +111,7 @@
   <tr><th>Service</th><th>Purpose</th><th>Why this choice</th></tr>
   <tr><td>S3 evidence bucket</td><td>Stores uploaded files</td><td>Cheap, durable, and can trigger the Lambda on upload.</td></tr>
   <tr><td>Lambda</td><td>Mask, embed, index</td><td>Runs only when a file arrives; no server to manage.</td></tr>
-  <tr><td>Bedrock</td><td>Embeddings (Titan) and chat (Nova Pro)</td><td>Managed AI models; no model hosting.</td></tr>
+  <tr><td>Bedrock</td><td>Embeddings (Titan) and chat (Nova 2 Lite)</td><td>Managed AI models; no model hosting.</td></tr>
   <tr><td>OpenSearch Serverless</td><td>Searchable store of masked evidence</td><td>Fast per-case search and vector storage, with no cluster to run.</td></tr>
   <tr><td>EC2 instance</td><td>Runs the Spring Boot backend</td><td>Simplest host for a long-running Java service with streaming responses.</td></tr>
   <tr><td>Application Load Balancer</td><td>Public HTTPS entry point to the backend</td><td>Terminates TLS and health-checks the app, so the EC2 instance itself has no public inbound access.</td></tr>
@@ -128,7 +128,7 @@
   <li><b>Sensitive data is masked before it is stored or sent to AI</b> (Lambda step).</li>
   <li><b>No public access to the server.</b> Only the load balancer can reach the backend, and only on port 8080. The backend binds to its private IP, never to all interfaces.</li>
   <li><b>HTTPS everywhere.</b> TLS 1.2/1.3 on the API; the UI redirects HTTP to HTTPS.</li>
-  <li><b>Least privilege.</b> The backend role can only: write under <code>fraud-logs/</code> in the evidence bucket, read its own deploy bucket, query OpenSearch, invoke Nova Pro, and write logs.</li>
+  <li><b>Least privilege.</b> The backend role can only: write under <code>fraud-logs/</code> in the evidence bucket, read its own deploy bucket, query OpenSearch, invoke Nova 2 Lite, and write logs.</li>
   <li><b>Private buckets.</b> The UI bucket is readable only by the CloudFront distribution; all buckets block public access and refuse non-HTTPS requests.</li>
   <li><b>Locked-down CORS.</b> The backend and the evidence bucket accept browser calls only from your UI's address.</li>
   <li><b>Hardened server.</b> Instance metadata v2 required, encrypted disk, app runs as a non-root user.</li>

@@ -10,6 +10,7 @@ import React, {
   KeyboardEvent,
 } from "react";
 import ReactMarkdown from "react-markdown";
+import { INVESTIGATOR_MODEL_LABEL } from "@/lib/investigator";
 import {
   ShieldAlert,
   UploadCloud,
@@ -706,7 +707,7 @@ export default function ForensicDashboard() {
               {caseIdValid ? (
                 <>
                   Case <span className="font-mono text-cyan-400">{caseId}</span>
-                  {" — "}Claude 3.5 Sonnet · RAG
+                  {" — "}{INVESTIGATOR_MODEL_LABEL} · RAG
                 </>
               ) : (
                 "Configure a case ID to begin analysis"
@@ -823,7 +824,7 @@ export default function ForensicDashboard() {
             </button>
           </div>
           <p className="mt-2 text-xs text-zinc-700 text-right">
-            Powered by Amazon Bedrock · Claude 3.5 Sonnet · OpenSearch RAG
+            Powered by Amazon Bedrock · {INVESTIGATOR_MODEL_LABEL} · OpenSearch RAG
           </p>
         </div>
       </main>
