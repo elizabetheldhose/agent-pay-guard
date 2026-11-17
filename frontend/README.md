@@ -4,6 +4,8 @@ Next.js 16 App Router storefront with the existing fraud investigator available 
 
 ## Run locally
 
+Requires Node 24.13+ (jsdom is pinned to 26.1.0 because newer versions need Node 24.15+).
+
 1. From the repository root, copy `.env.example` to `.env` and set `POSTGRES_PASSWORD`.
 2. Start PostgreSQL with `docker compose up -d`.
 3. From `backend/`, start the Spring service with the `dev` profile: `mvn spring-boot:run -Dspring-boot.run.profiles=dev`.
