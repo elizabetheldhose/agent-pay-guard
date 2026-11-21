@@ -1,4 +1,4 @@
-import Image from "next/image";
+import { ProductImage } from "@/components/product-image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, BadgeCheck, Scale, ShoppingBag, Star } from "lucide-react";
@@ -54,25 +54,14 @@ export default async function ProductPage({
         </Link>
       </header>
 
-      <div className="relative mt-4 flex aspect-square items-center justify-center overflow-hidden rounded-[28px] bg-lime-tint">
-        {product.imageUrl ? (
-          <Image
-            src={product.imageUrl}
-            alt={product.name}
-            fill
-            sizes="(max-width: 448px) 100vw, 448px"
-            unoptimized
-            priority
-            className="object-cover"
-          />
-        ) : (
-          <span
-            aria-hidden="true"
-            className="font-heading text-8xl font-semibold text-ink/25"
-          >
-            {product.name.slice(0, 1)}
-          </span>
-        )}
+      <div className="relative mt-4 flex aspect-square items-center justify-center overflow-hidden rounded-[28px] border border-line bg-white">
+        <ProductImage
+          src={product.imageUrl}
+          alt={product.name}
+          sizes="(max-width: 448px) 100vw, 448px"
+          preload
+          iconSize={72}
+        />
         {hasDiscount && (
           <span className="absolute left-4 top-4 rounded-full bg-ink px-3 py-1 text-xs font-bold text-lime">
             {percentOff}% off

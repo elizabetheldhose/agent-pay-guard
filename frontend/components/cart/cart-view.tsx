@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import { ProductImage } from "@/components/product-image";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -199,26 +199,10 @@ function CartRow({ line }: { line: CartLine }) {
     <li className={`flex gap-3 p-3 ${line.available ? "" : "opacity-70"}`}>
       <Link
         href={`/product/${line.slug}`}
-        className="relative flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-lime-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+        className="relative flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-line bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
         aria-label={line.name}
       >
-        {line.imageUrl ? (
-          <Image
-            src={line.imageUrl}
-            alt=""
-            fill
-            sizes="64px"
-            unoptimized
-            className="object-cover"
-          />
-        ) : (
-          <span
-            aria-hidden="true"
-            className="font-heading text-xl font-semibold text-ink/35"
-          >
-            {line.name.slice(0, 1)}
-          </span>
-        )}
+        <ProductImage src={line.imageUrl} alt="" sizes="64px" iconSize={20} />
       </Link>
       <div className="min-w-0 flex-1">
         <p className="line-clamp-2 text-sm font-semibold leading-5 text-ink">

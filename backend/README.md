@@ -37,7 +37,7 @@ The dev profile imports `../.env`, runs Flyway, validates the schema with Hibern
 - Order: name-prefix matches first, then similarity, then popularity (rating count, rating), then id. **`sort` is ignored when `q` is present** (an invalid `sort` is still a 400).
 - Out-of-stock products are returned (stock 0); inactive ones are not.
 - The threshold is applied with `set_config(..., true)`, which lasts one transaction, so the setting and both queries run inside one `@Transactional(readOnly = true)` method (`ProductSearchRepository.search`). Migration `V9__product_search_trigram.sql` creates the extension (trusted since PostgreSQL 13) and the GIN indexes.
-- Migration numbering: search took V9, so Stage 1b's `assistant_llm_call.timed_out` migration is now **V10**.
+- Migration numbering: search took V9, so Stage 1b's `assistant_llm_call.timed_out` migration is now **V11** (product images took V10).
 
 Only active products are returned. Money values are integer paise. Invalid query values return RFC 7807 400 responses; missing or inactive product slugs return RFC 7807 404 responses.
 

@@ -1,0 +1,12 @@
+{
+  "name": "product-images",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "process": "node process.mjs",
+    "credits": "node make-credits.mjs"
+  },
+  "dependencies": {
+    "sharp": "^0.35.5"
+  }
+}

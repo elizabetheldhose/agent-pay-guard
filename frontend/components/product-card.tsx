@@ -1,7 +1,7 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
+import { ProductImage } from "@/components/product-image";
 import { QuantityStepper } from "@/components/cart/quantity-stepper";
 import { formatPaise, type ProductListDto } from "@/lib/api";
 
@@ -20,24 +20,8 @@ export function ProductCard({
         href={`/product/${product.slug}`}
         className="rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
       >
-        <div className="relative mb-2 flex h-[112px] items-center justify-center overflow-hidden rounded-xl bg-lime-tint">
-          {product.imageUrl ? (
-            <Image
-              src={product.imageUrl}
-              alt=""
-              fill
-              sizes="148px"
-              unoptimized
-              className="object-cover"
-            />
-          ) : (
-            <span
-              aria-hidden="true"
-              className="text-3xl font-heading font-semibold text-ink/35"
-            >
-              {product.name.slice(0, 1)}
-            </span>
-          )}
+        <div className="relative mb-2 flex h-[112px] items-center justify-center overflow-hidden rounded-xl bg-white">
+          <ProductImage src={product.imageUrl} alt="" sizes="148px" />
         </div>
         <h3 className="line-clamp-2 min-h-10 text-sm font-semibold leading-5 text-ink">
           {product.name}
