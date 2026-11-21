@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
+import { encode as encodeWebp, shadowLayer as makeShadow } from "./compose-lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rawDir = path.join(here, "raw");
@@ -31,25 +32,6 @@ if (!fs.existsSync(csvFile)) {
   console.log(`created credits.csv with ${rawBySlug.size} rows`);
 }
 
-async function encode(buf) {
-  let q = 88;
-  let out;
-  for (; q >= 40; q -= 6) {
-    out = await sharp(buf).webp({ quality: q, effort: 6 }).toBuffer();
-    if (out.length <= MAX_BYTES) break;
-  }
-  return { out, q };
-}
-
-// The same soft contact shadow for every image: a blurred ellipse under the product's base.
-async function shadowLayer(left, top, w, h) {
-  const rx = w * 0.34;
-  const ry = Math.max(6, w * 0.035);
-  const cy = Math.min(SIZE - ry - 12, top + h - ry * 0.3);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}"><ellipse cx="${left + w / 2}" cy="${cy}" rx="${rx}" ry="${ry}" fill="#000" fill-opacity="0.16"/></svg>`;
-  return sharp(Buffer.from(svg)).blur(9).png().toBuffer();
-}
-
 async function fromCutout(file) {
   const target = Math.round(SIZE * FILL);
   const product = await sharp(file).resize(target, target, { fit: "inside" }).png().toBuffer();
@@ -57,7 +39,7 @@ async function fromCutout(file) {
   const left = Math.round((SIZE - w) / 2);
   const top = Math.round((SIZE - h) / 2);
   const layers = [];
-  if (shadowOn) layers.push({ input: await shadowLayer(left, top, w, h), left: 0, top: 0 });
+  if (shadowOn) layers.push({ input: await makeShadow(SIZE, left, top, w, h), left: 0, top: 0 });
   layers.push({ input: product, left, top });
   return sharp({ create: { width: SIZE, height: SIZE, channels: 3, background: "#ffffff" } }).composite(layers).png().toBuffer();
 }
@@ -85,7 +67,7 @@ for (const slug of slugs) {
   const cut = path.join(cutDir, `${slug}.png`);
   const useCut = fs.existsSync(cut) && !manifest.skipCutout.includes(slug);
   const canvas = useCut ? await fromCutout(cut) : await fromRawTrim(path.join(rawDir, rawName));
-  const { out, q } = await encode(canvas);
+  const { out, q } = await encodeWebp(canvas, MAX_BYTES);
   fs.writeFileSync(dest, out);
   summary.processed.push(`${slug}${useCut ? "" : " (trim path)"}`);
   if (out.length > MAX_BYTES) summary.oversize.push(`${slug} (${out.length} B at q${q})`);

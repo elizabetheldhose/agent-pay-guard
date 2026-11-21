@@ -10,7 +10,13 @@ Turns raw photos in `raw/<slug>.<ext>` into 800x800 WebP store images in `fronte
    cropped to the product) to `cutouts/<slug>.png`, plus `cutouts/report.json` with the numbers behind the flags.
 2. `process.mjs` crops, centres the product on a white canvas, adds one fixed soft shadow, and encodes WebP.
    Slugs listed in `manifest.json` under `skipCutout` use the older border-trim path on the raw photo instead.
-3. `contact-sheet.mjs [--originals]` renders every result into `contact-sheet.webp` for review.
+3. `categories.mjs` composes one 600x600 image per home page category into `frontend/public/categories/<slug>.webp`
+   (under 60 KB): two cutouts on pure white, the more popular one larger in front and the second raised behind it, the
+   same soft shadow as products. The pair is scaled so its longer side is 85% of the canvas and its bounding box is
+   centred, identically for every category. `run.mjs` always rebuilds all of them (`--categories-only` skips the
+   product steps). No database change: the frontend builds the path from the category slug.
+4. `contact-sheet.mjs [--originals] [--categories]` renders every result into `contact-sheet.webp` for review; each
+   category is shown large and at real tile size (98 px, 1x and 2x).
 
 ```
 python -m venv .venv                         # once
@@ -26,7 +32,10 @@ node contact-sheet.mjs --originals           # review sheet
 run. `ProductImage` appends `?v=<hash>` to `/products/...` URLs, so a replaced photo is refetched instead of served from a
 stale cache. `node run.mjs --versions-only` regenerates the hashes without reprocessing, and the file is committed.
 
-`manifest.json`: `model` (default `birefnet-general-lite`), `modelOverrides` (per slug), `shadow`, `skipCutout`.
+`manifest.json`: `model` (default `birefnet-general-lite`), `modelOverrides` (per slug), `shadow`, `skipCutout`,
+`categoryProducts` (category slug -> [front, back] product slugs; default is the 2 most popular products with a cutout)
+and `categoryFallback` (category slugs intentionally left on the basket icon; `lib/category-images.test.ts` requires every
+seed category to have an image or be listed here). Category hashes in `image-versions.json` are keyed `categories/<slug>`.
 
 ## Flags are hints
 

@@ -2,5 +2,16 @@
   "model": "birefnet-general-lite",
   "shadow": true,
   "skipCutout": [],
-  "modelOverrides": {}
+  "modelOverrides": {},
+  "categoryProducts": {
+    "fruits": [
+      "alphonso-mango",
+      "green-grapes"
+    ],
+    "beverages": [
+      "filter-coffee",
+      "tender-coconut-water"
+    ]
+  },
+  "categoryFallback": []
 }

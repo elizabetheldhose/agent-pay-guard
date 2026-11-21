@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { AssistantFab } from "@/components/assistant-fab";
 import { CartBar } from "@/components/cart/cart-bar";
+import { CategoryImage } from "@/components/category-image";
 import { CatalogError } from "@/components/catalog-error";
 import { ProductRail } from "@/components/product-rail";
 import { SearchBox } from "@/components/search/search-box";
@@ -128,12 +129,10 @@ export default async function HomePage() {
               <Link
                 key={category.id}
                 href={`/category/${category.slug}`}
-                className="group flex min-h-[92px] flex-col items-center justify-center gap-2 rounded-2xl border border-line bg-white px-1.5 py-3 text-center transition-colors hover:border-lime hover:bg-lime-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+                className="group flex flex-col overflow-hidden rounded-2xl border border-line bg-white text-center transition-colors hover:border-lime focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
               >
-                <span className="flex size-10 items-center justify-center rounded-full bg-lime-tint text-success transition-colors group-hover:bg-lime">
-                  <ShoppingBasket size={19} aria-hidden="true" />
-                </span>
-                <span className="text-[11px] font-semibold leading-tight text-ink">
+                <CategoryImage slug={category.slug} />
+                <span className="px-1.5 pb-2.5 text-[11px] font-semibold leading-tight text-ink">
                   {category.name}
                 </span>
               </Link>
