@@ -5,6 +5,11 @@ const nextConfig: NextConfig = {
   compress: false,
   cacheComponents: true,
   partialPrefetching: true,
+  images: {
+    // Only product images are optimized. `search` is left open on purpose: the cache-busting hash
+    // (?v=<hash>, see lib/product-image-url.ts) changes whenever a photo is reprocessed.
+    localPatterns: [{ pathname: "/products/**" }],
+  },
   turbopack: {
     rules: {
       "*.css": {

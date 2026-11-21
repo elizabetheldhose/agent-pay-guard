@@ -3,6 +3,7 @@
 import { ImageOff } from "lucide-react";
 import Image from "next/image";
 import { useState } from "react";
+import { versionedImageUrl } from "@/lib/product-image-url";
 
 /**
  * Store image (800x800 WebP, white background) or a neutral placeholder tile when the product
@@ -38,7 +39,7 @@ export function ProductImage({
 
   return (
     <Image
-      src={src}
+      src={versionedImageUrl(src)}
       alt={alt}
       width={800}
       height={800}

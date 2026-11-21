@@ -22,6 +22,10 @@ node process.mjs --force --no-shadow         # recompose without the shadow
 node contact-sheet.mjs --originals           # review sheet
 ```
 
+`run.mjs` also rewrites `frontend/lib/image-versions.json` (slug -> short content hash of each processed WebP) on every
+run. `ProductImage` appends `?v=<hash>` to `/products/...` URLs, so a replaced photo is refetched instead of served from a
+stale cache. `node run.mjs --versions-only` regenerates the hashes without reprocessing, and the file is committed.
+
 `manifest.json`: `model` (default `birefnet-general-lite`), `modelOverrides` (per slug), `shadow`, `skipCutout`.
 
 ## Flags are hints
