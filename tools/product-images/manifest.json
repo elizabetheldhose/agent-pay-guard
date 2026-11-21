@@ -1,6 +1,6 @@
 {
   "model": "birefnet-general-lite",
   "shadow": true,
-  "skipCutout": ["roasted-makhana", "masala-oats"],
+  "skipCutout": [],
   "modelOverrides": {}
 }
