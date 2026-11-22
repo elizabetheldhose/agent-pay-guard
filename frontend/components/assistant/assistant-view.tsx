@@ -12,7 +12,6 @@ import {
   getAssistantStatus,
   getTask,
   rememberTask,
-  rememberedTask,
   startDemoTask,
   startTask,
   useTaskEvents,
@@ -23,6 +22,7 @@ import {
   type TaskPayment,
 } from "@/lib/assistant";
 import { limitMessage, toTaskLimit } from "@/lib/assistant-limits";
+import { recoverActiveTask, restoreTask } from "@/lib/assistant-restore";
 import { approvalReasons, paymentStatus, type PaymentStatus } from "@/lib/payment-status";
 import { approveAttempt, declineAttempt, TrustRequestError } from "@/lib/trust";
 
@@ -106,6 +106,8 @@ export function AssistantView() {
   const [sent, setSent] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // An existing task could not be read for now (network error or 5xx): offer a retry instead of an empty chat.
+  const [restoreFailed, setRestoreFailed] = useState(false);
   const [gateNotice, setGateNotice] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLFormElement>(null);
@@ -114,6 +116,7 @@ export function AssistantView() {
 
   const { events, finished } = useTaskEvents(taskId);
 
+  // Just the status (after a finished task is cleared, the remaining budget and active task may have changed).
   const loadStatus = useCallback(async () => {
     try {
       setStatus(await getAssistantStatus());
@@ -123,31 +126,50 @@ export function AssistantView() {
     }
   }, []);
 
-  // Initial load: status, then the task remembered for this tab (a reload replays its events).
+  // Status, then the user's unfinished task: the one remembered for this tab, else the one the server says is
+  // active (a new tab, a restart or cleared storage must not hide it). A reload replays its events.
+  const fetchInitial = useCallback(async () => {
+    let current: AssistantStatus | null = null;
+    let failure: string | null = null;
+    try {
+      current = await getAssistantStatus();
+    } catch (e) {
+      failure = errorText(e);
+    }
+    return { status: current, statusError: failure, restored: await restoreTask(current) };
+  }, []);
+
+  const applyInitial = useCallback((initial: Awaited<ReturnType<typeof fetchInitial>>) => {
+    if (initial.status) {
+      setStatus(initial.status);
+      setStatusError(null);
+    } else {
+      setStatusError(initial.statusError);
+    }
+    const { restored } = initial;
+    if (restored.kind === "task") {
+      setTask(restored.task);
+      setTaskId(restored.task.id);
+      setSent(restored.task.message ?? null);
+    } else {
+      setRestoreFailed(restored.kind === "retry");
+    }
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
-    getAssistantStatus()
-      .then((s) => {
-        if (!cancelled) setStatus(s);
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setStatusError(errorText(e));
-      });
-    const remembered = rememberedTask();
-    if (remembered) {
-      getTask(remembered)
-        .then((t) => {
-          if (cancelled) return;
-          setTask(t);
-          setTaskId(t.id);
-          setSent(t.message ?? null);
-        })
-        .catch(() => rememberTask(null));
-    }
+    fetchInitial().then((initial) => {
+      if (!cancelled) applyInitial(initial);
+    });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [fetchInitial, applyInitial]);
+
+  const retryInitial = () => {
+    setRestoreFailed(false);
+    void fetchInitial().then(applyInitial);
+  };
 
   // Keep the task row (state, pending additions) in step with the event stream.
   const lastSeq = events.length ? events[events.length - 1].seq : 0;
@@ -249,6 +271,17 @@ export function AssistantView() {
       setSent(text);
       setMessage("");
     } catch (e) {
+      // The server holds one unfinished task per user. If this page does not know it (another tab, cleared
+      // storage), show it once, with its approval and cancel controls, instead of only an error.
+      if (e instanceof AssistantRequestError && e.code === "task_in_progress") {
+        const active = await recoverActiveTask();
+        if (active) {
+          setTask(active);
+          setTaskId(active.id);
+          setSent(active.message ?? null);
+          return;
+        }
+      }
       setError(errorText(e));
     } finally {
       setBusy(false);
@@ -349,7 +382,19 @@ export function AssistantView() {
         {statusError && !status && (
           <p role="alert" className="rounded-2xl bg-white p-4 text-sm text-muted">
             {statusError}{" "}
-            <button type="button" onClick={() => void loadStatus()} className="font-semibold text-ink underline">
+            <button type="button" onClick={retryInitial} className="font-semibold text-ink underline">
+              Try again
+            </button>
+          </p>
+        )}
+        {restoreFailed && !taskId && (
+          <p role="alert" className="rounded-2xl bg-white p-4 text-sm text-muted">
+            We couldn’t load your current request just now.{" "}
+            <button
+              type="button"
+              onClick={retryInitial}
+              className="font-semibold text-ink underline"
+            >
               Try again
             </button>
           </p>
@@ -370,7 +415,7 @@ export function AssistantView() {
           />
         )}
 
-        {!taskId && ready && (
+        {!taskId && ready && !restoreFailed && (
           <section className="rounded-[28px] bg-lime p-6 text-ink">
             <span className="flex size-11 items-center justify-center rounded-2xl bg-ink text-lime">
               <Sparkles size={21} aria-hidden="true" />

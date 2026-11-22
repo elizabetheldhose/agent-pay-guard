@@ -14,6 +14,8 @@ export interface AssistantStatus {
   mandate: { id: string; remainingThisWeekPaise: number } | null;
   /** True only in the dev profile: shows "Run demo script". */
   devDemo?: boolean;
+  /** The user's one unfinished task, if any (it can be older than this tab). */
+  activeTaskId?: string | null;
 }
 
 export interface EnabledAgent {
