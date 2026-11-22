@@ -13,12 +13,14 @@ import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.Message;
 import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.Phase;
 import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.ToolCall;
 import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.ToolDefinition;
+import io.github.elizabetheldhose.forensic.assistant.llm.LlmTimeoutException;
 import io.github.elizabetheldhose.forensic.assistant.llm.Script;
 import io.github.elizabetheldhose.forensic.assistant.llm.ScriptedLlmClient;
 import io.github.elizabetheldhose.forensic.assistant.task.AssistantRepository.AdditionRow;
 import io.github.elizabetheldhose.forensic.assistant.task.AssistantRepository.TaskRow;
 import io.github.elizabetheldhose.forensic.assistant.task.AssistantRepository.UsualItem;
 import io.github.elizabetheldhose.forensic.assistant.task.TaskDtos.AdditionDto;
+import io.github.elizabetheldhose.forensic.assistant.task.TaskDtos.LimitDto;
 import io.github.elizabetheldhose.forensic.assistant.task.TaskDtos.MandateSummaryDto;
 import io.github.elizabetheldhose.forensic.assistant.task.TaskDtos.StatusDto;
 import io.github.elizabetheldhose.forensic.assistant.task.TaskDtos.TaskDto;
@@ -159,8 +161,7 @@ public class TaskService {
 
         UUID id = UUID.randomUUID();
         try {
-            repository.insertTask(id, userId, agent.agentId(), mandate.id(), message, now,
-                    now.plus(properties.maxDuration()));
+            repository.insertTask(id, userId, agent.agentId(), mandate.id(), message, now);
         } catch (DuplicateKeyException unfinished) {
             throw TrustProblem.conflict("task_in_progress", "You already have a request in progress. Finish or cancel it first.");
         }
@@ -209,6 +210,12 @@ public class TaskService {
             runner.start(id);
         } catch (TaskScope.Invalid invalid) {
             lifecycle.end(id, "FAILED", "I couldn't turn your request into a safe plan (" + invalid.getMessage() + ")");
+        } catch (LimitReachedException reached) {
+            // For example the daily budget is already spent: the task never gets a plan.
+            lifecycle.stopLimit(id, reached);
+        } catch (LlmTimeoutException timeout) {
+            lifecycle.end(id, "FAILED", "The model took longer than " + timeout.timeoutSeconds()
+                    + " seconds to answer, so I stopped");
         } catch (JsonProcessingException | RuntimeException e) {
             log.warn("Assistant intent step failed for task {}: {}", id, e.getClass().getSimpleName());
             lifecycle.end(id, "FAILED", "I couldn't understand that request");
@@ -344,8 +351,10 @@ public class TaskService {
         List<AdditionDto> additions = repository.additions(task.id()).stream()
                 .map(a -> new AdditionDto(a.id(), a.slug(), a.name(), a.quantity(), a.pricePaise(), a.sellerName(),
                         a.state(), a.reason())).toList();
+        LimitDto limit = task.limitKind() == null ? null : new LimitDto(task.limitKind(), task.limitValue(),
+                task.limitObserved(), LimitReachedException.Limit.valueOf(task.limitKind()).unit());
         return new TaskDto(task.id(), task.state(), task.message(), scope, lifecycle.currentSummary(task),
                 task.failReason(), task.attemptId(), lifecycle.paymentView(task), additions, new UsageDto(task.inputTokens(), task.outputTokens(),
-                task.costMicroUsd(), costs.inr(task.costMicroUsd())), task.createdAt());
+                task.costMicroUsd(), costs.inr(task.costMicroUsd())), task.createdAt(), limit);
     }
 }

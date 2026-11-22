@@ -20,7 +20,7 @@ import java.util.stream.Collectors;
 /** Plain SQL for assistant tasks, baselines, pending additions and the event log. */
 @Repository
 public class AssistantRepository {
-    public static final List<String> TERMINAL = List.of("DONE", "FAILED", "CANCELLED");
+    public static final List<String> TERMINAL = List.of("DONE", "FAILED", "CANCELLED", "STOPPED_LIMIT");
     public static final List<String> ACTIVE = List.of("RUNNING", "AWAITING_USER", "PAYING");
 
     private final NamedParameterJdbcTemplate jdbc;
@@ -32,7 +32,9 @@ public class AssistantRepository {
     public record TaskRow(UUID id, long userId, UUID agentId, UUID mandateId, String message, String state,
                           String scopeJson, Long maxTotalPaise, UUID attemptId, boolean paymentRequested,
                           String paymentSig, int toolCalls, long inputTokens, long outputTokens, long costMicroUsd,
-                          String summary, String failReason, Instant createdAt, Instant deadlineAt) {}
+                          String summary, String failReason, Instant createdAt, int modelCalls, int paymentRequests,
+                          long activeMs, Instant runningSince, String limitKind, Long limitValue,
+                          Long limitObserved) {}
 
     public record AdditionRow(UUID id, UUID taskId, long productId, String slug, String name, int quantity,
                               int pricePaise, String sellerName, String reason, String state) {}
@@ -50,7 +52,9 @@ public class AssistantRepository {
             rs.getBoolean("payment_requested"), rs.getString("payment_sig"), rs.getInt("tool_calls"),
             rs.getLong("input_tokens"), rs.getLong("output_tokens"), rs.getLong("est_cost_micro_usd"),
             rs.getString("summary"), rs.getString("fail_reason"), instant(rs, "created_at"),
-            instant(rs, "deadline_at"));
+            rs.getInt("model_calls"), rs.getInt("payment_requests"), rs.getLong("active_ms"),
+            rs.getObject("running_since", OffsetDateTime.class) == null ? null : instant(rs, "running_since"),
+            rs.getString("limit_kind"), (Long) rs.getObject("limit_value"), (Long) rs.getObject("limit_observed"));
 
     private static final RowMapper<AdditionRow> ADDITION = (rs, n) -> new AdditionRow(rs.getObject("id", UUID.class),
             rs.getObject("task_id", UUID.class), rs.getLong("product_id"), rs.getString("slug"),
@@ -64,22 +68,36 @@ public class AssistantRepository {
     // ---- Tasks ------------------------------------------------------------------------------
 
     /** @throws DuplicateKeyException if the user already has an unfinished task */
-    public void insertTask(UUID id, long userId, UUID agentId, UUID mandateId, String message, Instant now,
-                           Instant deadline) {
+    public void insertTask(UUID id, long userId, UUID agentId, UUID mandateId, String message, Instant now) {
+        // A new task is RUNNING from the start, so its first active segment begins now.
         jdbc.update("""
                         INSERT INTO assistant_task (id, user_id, agent_id, mandate_id, message, state, created_at,
-                                                    updated_at, deadline_at)
-                        VALUES (:id, :userId, :agentId, :mandateId, :message, 'RUNNING', :now, :now, :deadline)
+                                                    updated_at, running_since)
+                        VALUES (:id, :userId, :agentId, :mandateId, :message, 'RUNNING', :now, :now, :now)
                         """,
                 new MapSqlParameterSource("id", id).addValue("userId", userId).addValue("agentId", agentId)
-                        .addValue("mandateId", mandateId).addValue("message", message).addValue("now", utc(now))
-                        .addValue("deadline", utc(deadline)));
+                        .addValue("mandateId", mandateId).addValue("message", message).addValue("now", utc(now)));
     }
 
     private static final String TASK_COLUMNS = """
             id, user_id, agent_id, mandate_id, message, state, scope_json, max_total_paise, attempt_id,
             payment_requested, payment_sig, tool_calls, input_tokens, output_tokens, est_cost_micro_usd,
-            summary, fail_reason, created_at, deadline_at""";
+            summary, fail_reason, created_at, model_calls, payment_requests, active_ms, running_since,
+            limit_kind, limit_value, limit_observed""";
+
+    /**
+     * The two SET fragments that keep active time right on every state change (they read the row's OLD values).
+     * Leaving RUNNING closes the current segment into active_ms. Entering RUNNING starts one. A RUNNING to
+     * RUNNING move keeps running_since, so nothing is lost; any other move leaves it NULL.
+     */
+    private static final String ACTIVE_TIME_SQL = """
+            active_ms = active_ms + CASE WHEN state = 'RUNNING' AND CAST(:to AS varchar) <> 'RUNNING'
+                                         AND running_since IS NOT NULL
+                                    THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CAST(:now AS timestamptz) - running_since)) * 1000))::bigint
+                                    ELSE 0 END,
+            running_since = CASE WHEN CAST(:to AS varchar) <> 'RUNNING' THEN NULL
+                                 WHEN state = 'RUNNING' THEN running_since
+                                 ELSE CAST(:now AS timestamptz) END""";
 
     public Optional<TaskRow> find(UUID id) {
         return jdbc.query("SELECT " + TASK_COLUMNS + " FROM assistant_task WHERE id = :id",
@@ -110,24 +128,66 @@ public class AssistantRepository {
 
     /** Moves a task between states only if it is currently in one of {@code from}. */
     public boolean transition(UUID id, Collection<String> from, String to, Instant now) {
-        return jdbc.update("UPDATE assistant_task SET state = :to, updated_at = :now WHERE id = :id AND state IN (:from)",
+        return jdbc.update("UPDATE assistant_task SET state = :to, updated_at = :now, " + ACTIVE_TIME_SQL
+                        + " WHERE id = :id AND state IN (:from)",
                 new MapSqlParameterSource("id", id).addValue("to", to).addValue("from", from)
                         .addValue("now", utc(now))) == 1;
     }
 
     public boolean finish(UUID id, Collection<String> from, String to, String summary, String failReason, Instant now) {
+        return finish(id, from, to, summary, failReason, now, null);
+    }
+
+    /** The limit that stopped the task; stored only with the STOPPED_LIMIT state. */
+    public record StoppedBy(String kind, long limitValue, long observed) {}
+
+    public boolean finish(UUID id, Collection<String> from, String to, String summary, String failReason, Instant now,
+                          StoppedBy stoppedBy) {
         return jdbc.update("""
-                        UPDATE assistant_task SET state = :to, summary = :summary, fail_reason = :reason, updated_at = :now
+                        UPDATE assistant_task SET state = :to, summary = :summary, fail_reason = :reason, updated_at = :now,
+                                                  limit_kind = :limitKind, limit_value = :limitValue,
+                                                  limit_observed = :limitObserved,
+                        """ + ACTIVE_TIME_SQL + """
+
                         WHERE id = :id AND state IN (:from)
                         """,
                 new MapSqlParameterSource("id", id).addValue("to", to).addValue("summary", summary)
-                        .addValue("reason", failReason).addValue("now", utc(now)).addValue("from", from)) == 1;
+                        .addValue("reason", failReason).addValue("now", utc(now)).addValue("from", from)
+                        .addValue("limitKind", stoppedBy == null ? null : stoppedBy.kind())
+                        .addValue("limitValue", stoppedBy == null ? null : stoppedBy.limitValue())
+                        .addValue("limitObserved", stoppedBy == null ? null : stoppedBy.observed())) == 1;
     }
 
     /** Counts one tool call unless the task has already used {@code max}; false means the limit is reached. */
     public boolean tryCountToolCall(UUID id, int max) {
         return jdbc.update("UPDATE assistant_task SET tool_calls = tool_calls + 1 WHERE id = :id AND tool_calls < :max",
                 new MapSqlParameterSource("id", id).addValue("max", max)) == 1;
+    }
+
+    /** Counts one model call (a throttled call that is retried is still one). Checked against the cap by the caller. */
+    public void countModelCall(UUID id) {
+        jdbc.update("UPDATE assistant_task SET model_calls = model_calls + 1 WHERE id = :id",
+                new MapSqlParameterSource("id", id));
+    }
+
+    /**
+     * Counts one model-initiated payment request unless the task has already made {@code max}. One atomic
+     * statement, so two racing requests cannot both slip under the cap; false means the cap is reached.
+     */
+    public boolean tryCountPaymentRequest(UUID id, int max) {
+        return jdbc.update("UPDATE assistant_task SET payment_requests = payment_requests + 1 "
+                        + "WHERE id = :id AND payment_requests < :max",
+                new MapSqlParameterSource("id", id).addValue("max", max)) == 1;
+    }
+
+    /** Model spend, in micro-USD, of APP calls made in [from, to). Uses the partial index on APP rows. */
+    public long appCostMicroUsd(Instant from, Instant to) {
+        Long sum = jdbc.queryForObject("""
+                        SELECT COALESCE(SUM(cost_micro_usd), 0) FROM assistant_llm_call
+                        WHERE source = 'APP' AND created_at >= :from AND created_at < :to
+                        """,
+                new MapSqlParameterSource("from", utc(from)).addValue("to", utc(to)), Long.class);
+        return sum == null ? 0 : sum;
     }
 
     /** Model calls made while running a user's task; counted by the app-wide daily budget. */
@@ -137,21 +197,28 @@ public class AssistantRepository {
 
     /** One model call as stored; the task's totals are the sum of its calls. */
     public record LlmCallRow(int seq, String source, String phase, String provider, String modelId,
-                             long inputTokens, long outputTokens, long costMicroUsd, Instant createdAt) {}
+                             long inputTokens, long outputTokens, long costMicroUsd, Instant createdAt,
+                             boolean timedOut) {}
 
-    /** Records one model call and adds it to the task's totals, together or not at all. */
+    /**
+     * Records one model call and adds it to the task's totals, together or not at all. This is its own short
+     * transaction: nothing transactional is ever open while a model call is in flight.
+     *
+     * @param timedOut true for a call that did not answer in time; its tokens and cost are then ESTIMATES
+     */
     @Transactional
     public void recordLlmCall(UUID taskId, String source, String phase, String provider, String modelId,
-                              long inputTokens, long outputTokens, long costMicroUsd, Instant now) {
+                              long inputTokens, long outputTokens, long costMicroUsd, Instant now, boolean timedOut) {
         jdbc.update("""
                         INSERT INTO assistant_llm_call (task_id, seq, source, phase, provider, model_id, input_tokens,
-                                                        output_tokens, cost_micro_usd, created_at)
+                                                        output_tokens, cost_micro_usd, created_at, timed_out)
                         VALUES (:id, (SELECT COALESCE(MAX(seq), 0) + 1 FROM assistant_llm_call WHERE task_id = :id),
-                                :source, :phase, :provider, :model, :in, :out, :cost, :now)
+                                :source, :phase, :provider, :model, :in, :out, :cost, :now, :timedOut)
                         """,
                 new MapSqlParameterSource("id", taskId).addValue("source", source).addValue("phase", phase)
                         .addValue("provider", provider).addValue("model", modelId).addValue("in", inputTokens)
-                        .addValue("out", outputTokens).addValue("cost", costMicroUsd).addValue("now", utc(now)));
+                        .addValue("out", outputTokens).addValue("cost", costMicroUsd).addValue("now", utc(now))
+                        .addValue("timedOut", timedOut));
         jdbc.update("""
                         UPDATE assistant_task SET input_tokens = input_tokens + :in, output_tokens = output_tokens + :out,
                                                   est_cost_micro_usd = est_cost_micro_usd + :cost WHERE id = :id
@@ -164,12 +231,13 @@ public class AssistantRepository {
     public List<LlmCallRow> llmCalls(UUID taskId) {
         return jdbc.query("""
                         SELECT seq, source, phase, provider, model_id, input_tokens, output_tokens, cost_micro_usd,
-                               created_at FROM assistant_llm_call WHERE task_id = :id ORDER BY seq
+                               created_at, timed_out FROM assistant_llm_call WHERE task_id = :id ORDER BY seq
                         """,
                 new MapSqlParameterSource("id", taskId),
                 (rs, n) -> new LlmCallRow(rs.getInt("seq"), rs.getString("source"), rs.getString("phase"),
                         rs.getString("provider"), rs.getString("model_id"), rs.getLong("input_tokens"),
-                        rs.getLong("output_tokens"), rs.getLong("cost_micro_usd"), instant(rs, "created_at")));
+                        rs.getLong("output_tokens"), rs.getLong("cost_micro_usd"), instant(rs, "created_at"),
+                        rs.getBoolean("timed_out")));
     }
 
     public void setAttempt(UUID id, UUID attemptId) {

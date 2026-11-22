@@ -22,6 +22,7 @@ import {
   type Task,
   type TaskPayment,
 } from "@/lib/assistant";
+import { limitMessage, toTaskLimit } from "@/lib/assistant-limits";
 import { approvalReasons, paymentStatus, type PaymentStatus } from "@/lib/payment-status";
 import { approveAttempt, declineAttempt, TrustRequestError } from "@/lib/trust";
 
@@ -202,6 +203,11 @@ export function AssistantView() {
   const cartReady = useMemo(() => [...events].reverse().find((e) => e.type === "CART_READY") ?? null, [events]);
   const payment = useMemo(() => derivePayment(events, task), [events, task]);
   const failure = useMemo(() => events.find((e) => e.type === "FAILED") ?? null, [events]);
+  // A safety limit stopped the task: the server names which one, on the task or (before it loads) in the event.
+  const stopLimit = useMemo(
+    () => task?.limit ?? toTaskLimit(events.find((e) => e.type === "STOPPED_LIMIT")?.data.limit),
+    [events, task],
+  );
   // The task's own summary is rebuilt by the server from the stored payment each time it is read; the
   // summary inside the DONE event was written once at the end, so it is only a fallback.
   const finalSummary = useMemo(
@@ -567,6 +573,16 @@ export function AssistantView() {
         )}
         {state === "CANCELLED" && (
           <p className="rounded-[22px] bg-white p-4 text-[15px] text-muted">Cancelled. Nothing was paid.</p>
+        )}
+        {/* A limit is not an error: say which one was reached. A payment already waiting is told by its own card. */}
+        {state === "STOPPED_LIMIT" && (
+          <p role="status" className={`flex items-start gap-2 rounded-[22px] p-4 text-[15px] leading-snug ${AMBER_CARD}`}>
+            <Clock size={18} aria-hidden="true" className="mt-0.5 shrink-0" />
+            <span>
+              {limitMessage(stopLimit)}
+              {!payment && " Nothing was paid."}
+            </span>
+          </p>
         )}
 
         {error && <p role="alert" className="text-sm font-medium text-[#8a1c10]">{error}</p>}

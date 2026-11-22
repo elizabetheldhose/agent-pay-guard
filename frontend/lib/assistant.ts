@@ -3,8 +3,10 @@
 // limits, payments); this module only displays and forwards. Money is integer paise.
 
 import { useEffect, useRef, useState } from "react";
+import type { TaskLimit } from "./assistant-limits";
 
-export type TaskState = "RUNNING" | "AWAITING_USER" | "PAYING" | "DONE" | "FAILED" | "CANCELLED";
+/** STOPPED_LIMIT: a safety limit was reached (not an error); `Task.limit` says which one. */
+export type TaskState = "RUNNING" | "AWAITING_USER" | "PAYING" | "DONE" | "FAILED" | "CANCELLED" | "STOPPED_LIMIT";
 
 export interface AssistantStatus {
   enabled: boolean;
@@ -68,6 +70,8 @@ export interface Task {
   /** The payment's current stored state; null when the task has no payment. */
   payment?: TaskPayment | null;
   pendingAdditions: PendingAddition[];
+  /** Which safety limit stopped the task; present only when state is STOPPED_LIMIT. */
+  limit?: TaskLimit | null;
 }
 
 export type AssistantEventType =
@@ -81,7 +85,8 @@ export type AssistantEventType =
   | "STATE"
   | "DONE"
   | "FAILED"
-  | "CANCELLED";
+  | "CANCELLED"
+  | "STOPPED_LIMIT";
 
 export interface CartReadyLine {
   slug?: string;
@@ -122,9 +127,11 @@ export interface AssistantEventData {
   amountPaise?: number;
   /** NEEDS_USER only: one entry per reason (and seller), built by the backend from the stored ledger checks. */
   reasons?: PaymentReason[];
-  // STATE / DONE / FAILED
+  // STATE / DONE / FAILED / STOPPED_LIMIT
   state?: TaskState;
   summary?: string;
+  /** STOPPED_LIMIT: {limit, limitValue, observed, unit}; read with toTaskLimit. */
+  limit?: unknown;
 }
 
 export interface AssistantEvent {
@@ -188,13 +195,17 @@ export const decideAddition = (taskId: string, additionId: string, approve: bool
     `/tasks/${encodeURIComponent(taskId)}/additions/${encodeURIComponent(additionId)}/${approve ? "approve" : "decline"}`,
   );
 
-export const TERMINAL_STATES: ReadonlySet<TaskState> = new Set<TaskState>(["DONE", "FAILED", "CANCELLED"]);
+export const TERMINAL_STATES: ReadonlySet<TaskState> = new Set<TaskState>([
+  "DONE", "FAILED", "CANCELLED", "STOPPED_LIMIT",
+]);
 
 const EVENT_TYPES: AssistantEventType[] = [
   "STARTED", "STEP", "SKIPPED", "REJECTED_BY_SCOPE", "PENDING_ADDITION",
-  "CART_READY", "PAYMENT", "STATE", "DONE", "FAILED", "CANCELLED",
+  "CART_READY", "PAYMENT", "STATE", "DONE", "FAILED", "CANCELLED", "STOPPED_LIMIT",
 ];
-const TERMINAL_EVENTS: ReadonlySet<AssistantEventType> = new Set<AssistantEventType>(["DONE", "FAILED", "CANCELLED"]);
+const TERMINAL_EVENTS: ReadonlySet<AssistantEventType> = new Set<AssistantEventType>([
+  "DONE", "FAILED", "CANCELLED", "STOPPED_LIMIT",
+]);
 
 const STORAGE_KEY = "limely.assistant.task";
 

@@ -11,6 +11,9 @@ import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.ToolDefinitio
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.core.document.Document;
+import software.amazon.awssdk.core.exception.ApiCallTimeoutException;
+import software.amazon.awssdk.services.bedrockruntime.model.BedrockRuntimeException;
+import software.amazon.awssdk.services.bedrockruntime.model.ThrottlingException;
 import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
 import software.amazon.awssdk.services.bedrockruntime.model.ContentBlock;
 import software.amazon.awssdk.services.bedrockruntime.model.ConversationRole;
@@ -144,5 +147,50 @@ class BedrockLlmClientTest {
         when(aws.converse(any(ConverseRequest.class))).thenReturn(reply(StopReason.CONTENT_FILTERED, 50, 0));
         assertThatThrownBy(() -> client.generate(new LlmRequest(Phase.AGENT, "t", "s", List.of(Message.user("hi")), List.of(), Map.of())))
                 .isInstanceOf(LlmCallException.class);
+    }
+
+    // ---- Throttling is the only failure the gateway retries ------------------------------------------------
+
+    private LlmRequest anyRequest() {
+        return new LlmRequest(Phase.AGENT, "t", "s", List.of(Message.user("hi")), List.of(), Map.of());
+    }
+
+    @Test
+    void aThrottlingExceptionBecomesAThrottledCall() {
+        when(aws.converse(any(ConverseRequest.class))).thenThrow(
+                ThrottlingException.builder().message("Too many requests").statusCode(429).build());
+        assertThatThrownBy(() -> client.generate(anyRequest())).isInstanceOf(LlmThrottledException.class);
+    }
+
+    @Test
+    void aThrottlingExceptionWithoutAStatusCodeIsStillThrottling() {
+        when(aws.converse(any(ConverseRequest.class))).thenThrow(ThrottlingException.builder().message("slow down").build());
+        assertThatThrownBy(() -> client.generate(anyRequest())).isInstanceOf(LlmThrottledException.class);
+    }
+
+    @Test
+    void anyOtherHttp429BecomesAThrottledCall() {
+        when(aws.converse(any(ConverseRequest.class))).thenThrow(
+                BedrockRuntimeException.builder().message("Too Many Requests").statusCode(429).build());
+        assertThatThrownBy(() -> client.generate(anyRequest())).isInstanceOf(LlmThrottledException.class);
+    }
+
+    @Test
+    void aServerErrorIsNotThrottlingAndPropagatesUnchanged() {
+        BedrockRuntimeException unavailable = (BedrockRuntimeException) BedrockRuntimeException.builder()
+                .message("Service unavailable").statusCode(503).build();
+        when(aws.converse(any(ConverseRequest.class))).thenThrow(unavailable);
+        assertThatThrownBy(() -> client.generate(anyRequest())).isSameAs(unavailable);
+
+        BedrockRuntimeException internal = (BedrockRuntimeException) BedrockRuntimeException.builder()
+                .message("Internal error").statusCode(500).build();
+        when(aws.converse(any(ConverseRequest.class))).thenThrow(internal);
+        assertThatThrownBy(() -> client.generate(anyRequest())).isSameAs(internal);
+    }
+
+    @Test
+    void anSdkTimeoutBecomesATimedOutCall() {
+        when(aws.converse(any(ConverseRequest.class))).thenThrow(ApiCallTimeoutException.create(1000));
+        assertThatThrownBy(() -> client.generate(anyRequest())).isInstanceOf(LlmTimeoutException.class);
     }
 }

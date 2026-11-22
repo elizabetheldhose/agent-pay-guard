@@ -21,7 +21,7 @@ import java.util.concurrent.CopyOnWriteArraySet;
  */
 @Component
 public class SseHub {
-    static final Set<String> TERMINAL = Set.of("DONE", "FAILED", "CANCELLED");
+    static final Set<String> TERMINAL = Set.of("DONE", "FAILED", "CANCELLED", "STOPPED_LIMIT");
 
     private final AssistantRepository repository;
     private final Map<UUID, Set<Subscriber>> subscribers = new ConcurrentHashMap<>();

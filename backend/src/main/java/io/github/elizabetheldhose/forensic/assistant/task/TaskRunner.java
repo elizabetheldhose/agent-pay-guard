@@ -9,6 +9,7 @@ import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.LlmResponse;
 import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.Message;
 import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.Phase;
 import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.ToolCall;
+import io.github.elizabetheldhose.forensic.assistant.llm.LlmTimeoutException;
 import io.github.elizabetheldhose.forensic.assistant.task.AssistantRepository.TaskRow;
 import io.github.elizabetheldhose.forensic.assistant.task.AssistantRepository.UsualItem;
 import io.github.elizabetheldhose.forensic.assistant.tools.TaskContext;
@@ -73,6 +74,22 @@ public class TaskRunner {
     private void guarded(UUID taskId, Runnable body) {
         try {
             body.run();
+        } catch (LimitReachedException reached) {
+            // A safety cap or the daily budget: a stop of its own kind, not a failure.
+            try {
+                lifecycle.stopLimit(taskId, reached);
+            } catch (RuntimeException e) {
+                log.warn("Assistant task {} could not be stopped after {} limit: {}", taskId, reached.limit(),
+                        e.getClass().getSimpleName());
+            }
+        } catch (LlmTimeoutException timeout) {
+            try {
+                lifecycle.end(taskId, "FAILED", "The model took longer than " + timeout.timeoutSeconds()
+                        + " seconds to answer, so I stopped");
+            } catch (RuntimeException e) {
+                log.warn("Assistant task {} could not be closed after a model timeout: {}", taskId,
+                        e.getClass().getSimpleName());
+            }
         } catch (RuntimeException e) {
             // Class name only: an exception message could carry data we never want in a log.
             log.warn("Assistant task {} stopped by {}", taskId, e.getClass().getSimpleName());
@@ -109,11 +126,7 @@ public class TaskRunner {
             if (!"RUNNING".equals(task.state())) {
                 return;
             }
-            if (!clock.instant().isBefore(task.deadlineAt())) {
-                lifecycle.end(taskId, "FAILED", "That took longer than " + properties.maxDuration().toSeconds()
-                        + " seconds, so I stopped");
-                return;
-            }
+            // The call, token, active-time and daily-budget caps are checked inside llm.call, before the call.
             LlmResponse response = llm.call(taskId, new LlmRequest(Phase.AGENT, taskId.toString(), Prompts.AGENT,
                     List.copyOf(messages), schemas.definitions(), Map.of()));
             if (response.isFinal()) {
@@ -157,8 +170,8 @@ public class TaskRunner {
             return;
         }
         TaskContext ctx = context(task);
-        Outcome outcome = tools.execute(ctx, new ToolCall("resume", ToolSchemas.REQUEST_PAYMENT,
-                json.createObjectNode()));
+        // The model's request was counted when it made it; sending it again after the user's decision is code.
+        Outcome outcome = tools.resumePayment(ctx);
         if (!outcome.endsLoop()) {
             lifecycle.end(taskId, "FAILED", failureText(ctx, outcome.content()));
         }

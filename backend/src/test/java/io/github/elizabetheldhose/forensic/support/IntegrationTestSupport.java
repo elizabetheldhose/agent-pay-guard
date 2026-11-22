@@ -93,6 +93,7 @@ public abstract class IntegrationTestSupport {
     @Autowired protected StringRedisTemplate redis;
     @Autowired protected CapturingOtpSender otpSender;
     @Autowired protected MutableClock clock;
+    @Autowired protected MutableLlmLimits limits;
     @Autowired protected TestCrashHook crashHook;
     @Autowired protected ProcessorCircuitBreaker circuitBreaker;
     @LocalServerPort protected int port;
@@ -108,6 +109,7 @@ public abstract class IntegrationTestSupport {
     @BeforeEach
     void resetState() {
         clock.reset();
+        limits.reset();
         crashHook.reset();
         circuitBreaker.reset();
         // ledger_entry refuses TRUNCATE; the reset (and only the reset) lifts that for one statement.

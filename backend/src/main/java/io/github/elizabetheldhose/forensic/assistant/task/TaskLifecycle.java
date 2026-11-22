@@ -39,9 +39,29 @@ public class TaskLifecycle {
 
     /** Ends the task only if it is currently in one of the given states (cancel must not interrupt PAYING). */
     public boolean endFrom(UUID taskId, java.util.Collection<String> from, String state, String reason) {
+        return endFrom(taskId, from, state, reason, null);
+    }
+
+    /**
+     * A safety cap or the daily budget stopped the task: it ends as STOPPED_LIMIT and the ledger records which
+     * limit, its value and what was observed. Unlike a cancel this does NOT touch a payment request already
+     * waiting for the user (NEEDS_USER): that stays approvable until it expires, as before. Pending additions
+     * are cancelled, as for every final state, because a finished task cannot resolve them.
+     *
+     * @return true if this call ended the task (false if it had already ended)
+     */
+    public boolean stopLimit(UUID taskId, LimitReachedException reached) {
+        return endFrom(taskId, AssistantRepository.ACTIVE, "STOPPED_LIMIT", reached.reason(), reached);
+    }
+
+    private boolean endFrom(UUID taskId, java.util.Collection<String> from, String state, String reason,
+                            LimitReachedException reached) {
         TaskRow task = repository.find(taskId).orElseThrow();
         String summary = summarise(task, state, reason, paymentOf(task));
-        if (!repository.finish(taskId, from, state, summary, "DONE".equals(state) ? null : reason, clock.instant())) {
+        AssistantRepository.StoppedBy stoppedBy = reached == null ? null
+                : new AssistantRepository.StoppedBy(reached.limit().name(), reached.limitValue(), reached.observed());
+        if (!repository.finish(taskId, from, state, summary, "DONE".equals(state) ? null : reason, clock.instant(),
+                stoppedBy)) {
             return false;
         }
         repository.cancelPendingAdditions(taskId, clock.instant());
@@ -52,10 +72,21 @@ public class TaskLifecycle {
                 data.put("reason", reason);
                 data.put("summary", summary);
             }
+            case "STOPPED_LIMIT" -> {
+                data.put("reason", reason);
+                data.put("summary", summary);
+                data.put("limit", limitMap(reached));
+            }
             default -> data.put("summary", summary);
         }
         events.emit(taskId, state, data);
 
+        if (reached != null) {
+            Map<String, Object> limit = new LinkedHashMap<>();
+            limit.put("taskId", taskId.toString());
+            limit.putAll(limitMap(reached));
+            ledger.append(task.userId(), "ASSISTANT_LIMIT_REACHED", limit);
+        }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("taskId", taskId.toString());
         payload.put("state", state);
@@ -64,6 +95,16 @@ public class TaskLifecycle {
         payload.put("reason", reason);
         ledger.append(task.userId(), "TASK_FINISHED", payload);
         return true;
+    }
+
+    /** Which limit, its configured value, what was observed, and the unit of both. */
+    static Map<String, Object> limitMap(LimitReachedException reached) {
+        Map<String, Object> limit = new LinkedHashMap<>();
+        limit.put("limit", reached.limit().name());
+        limit.put("limitValue", reached.limitValue());
+        limit.put("observed", reached.observed());
+        limit.put("unit", reached.limit().unit());
+        return limit;
     }
 
     /**
@@ -106,13 +147,14 @@ public class TaskLifecycle {
             out.append("You cancelled this request.");
         } else if (payment != null) {
             // The payment part always comes from the stored payment state, never from a frozen event.
-            if ("FAILED".equals(state) && !PaymentText.settled(payment.state(), payment.executionState())
+            if (("FAILED".equals(state) || "STOPPED_LIMIT".equals(state))
+                    && !PaymentText.settled(payment.state(), payment.executionState())
                     && !isUnsettledReview(payment) && reason != null) {
                 out.append("I stopped: ").append(PaymentText.stripStop(reason)).append(". ");
             }
             out.append(PaymentText.sentence(payment.state(), payment.executionState(), payment.failedCheck(),
                     payment.reason(), payment.amountPaise()));
-        } else if ("FAILED".equals(state)) {
+        } else if ("FAILED".equals(state) || "STOPPED_LIMIT".equals(state)) {
             out.append("I stopped: ").append(reason).append('.');
         } else {
             out.append("Finished.");

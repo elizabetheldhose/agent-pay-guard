@@ -16,9 +16,13 @@ public final class TaskDtos {
 
     public record UsageDto(long inputTokens, long outputTokens, long estimatedCostMicroUsd, String estimatedCostInr) {}
 
+    /** Which safety limit stopped a STOPPED_LIMIT task: CALLS, TOKENS, TIME, PAYMENTS or DAILY_BUDGET. */
+    public record LimitDto(String kind, long limitValue, long observed, String unit) {}
+
+    /** limit is null unless the task's state is STOPPED_LIMIT. */
     public record TaskDto(UUID id, String state, String message, JsonNode scope, String summary, String failReason,
                           UUID attemptId, java.util.Map<String, Object> payment, List<AdditionDto> pendingAdditions,
-                          UsageDto usage, Instant createdAt) {}
+                          UsageDto usage, Instant createdAt, LimitDto limit) {}
 
     public record EnableDto(UUID agentId, String name, String status) {}
 

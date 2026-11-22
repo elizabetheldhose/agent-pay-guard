@@ -10,9 +10,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class LlmSettingsGuardTest {
     private static AssistantProperties props(String provider, String modelId, int maxOutput) {
-        return new AssistantProperties(false, "", "", 15, java.time.Duration.ofSeconds(90), 10, false, true,
+        return new AssistantProperties(false, "", "", 15, 10, false, true,
                 new AssistantProperties.Pricing(java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.math.BigDecimal.TEN),
-                new AssistantProperties.Llm(provider, "", modelId, maxOutput));
+                new AssistantProperties.Llm(provider, "", modelId, maxOutput),
+                new AssistantProperties.Limits(new AssistantProperties.Defaults(12, 60_000L,
+                        java.time.Duration.ofSeconds(90), 1, java.time.Duration.ofSeconds(30),
+                        java.time.Duration.ofMillis(500), java.time.Duration.ofSeconds(4)), null),
+                new java.math.BigDecimal("2.00"), "Asia/Kolkata");
     }
 
     private static MockEnvironment pricedEnv() {
@@ -54,6 +58,22 @@ class LlmSettingsGuardTest {
     void anUnknownProviderFailsStartup() {
         assertThatThrownBy(() -> LlmSettingsGuard.validate(new MockEnvironment(), props("bedrok", "", 1024)))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("scripted' or 'bedrock");
+    }
+
+    @Test
+    void unusableSafetyCapsFailStartup() {
+        AssistantProperties ok = props("scripted", "", 1024);
+        AssistantProperties zeroCalls = new AssistantProperties(ok.enabled(), "", "", 15, 10, false, true, ok.pricing(),
+                ok.llm(), new AssistantProperties.Limits(new AssistantProperties.Defaults(0, 60_000L,
+                java.time.Duration.ofSeconds(90), 1, java.time.Duration.ofSeconds(30),
+                java.time.Duration.ofMillis(500), java.time.Duration.ofSeconds(4)), null),
+                new java.math.BigDecimal("2.00"), "Asia/Kolkata");
+        assertThatThrownBy(() -> LlmSettingsGuard.validate(new MockEnvironment(), zeroCalls))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("positive");
+        AssistantProperties badZone = new AssistantProperties(ok.enabled(), "", "", 15, 10, false, true, ok.pricing(),
+                ok.llm(), ok.limits(), new java.math.BigDecimal("2.00"), "Not/AZone");
+        assertThatThrownBy(() -> LlmSettingsGuard.validate(new MockEnvironment(), badZone))
+                .hasMessageContaining("time zone");
     }
 
     @Test

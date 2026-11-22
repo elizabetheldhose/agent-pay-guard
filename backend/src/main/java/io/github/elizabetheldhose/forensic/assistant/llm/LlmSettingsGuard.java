@@ -1,6 +1,7 @@
 package io.github.elizabetheldhose.forensic.assistant.llm;
 
 import io.github.elizabetheldhose.forensic.assistant.AssistantProperties;
+import io.github.elizabetheldhose.forensic.assistant.task.LlmLimits;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -29,6 +30,10 @@ public class LlmSettingsGuard {
             throw new IllegalStateException("'" + RETIRED_KEY + ".provider' must be 'scripted' or 'bedrock', not '"
                     + llm.provider() + "'.");
         }
+        // The safety caps for the active provider, the daily budget and its time zone must be usable.
+        LlmLimits.resolve(properties.limits(), llm.provider());
+        LlmLimits.budgetMicroUsd(properties);
+        LlmLimits.zone(properties);
         if (!llm.bedrock()) {
             return;
         }

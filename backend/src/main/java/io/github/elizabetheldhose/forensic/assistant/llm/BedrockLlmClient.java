@@ -5,6 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import software.amazon.awssdk.core.document.Document;
+import software.amazon.awssdk.core.exception.ApiCallAttemptTimeoutException;
+import software.amazon.awssdk.core.exception.ApiCallTimeoutException;
+import software.amazon.awssdk.services.bedrockruntime.model.BedrockRuntimeException;
+import software.amazon.awssdk.services.bedrockruntime.model.ThrottlingException;
 import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
 import software.amazon.awssdk.services.bedrockruntime.model.ContentBlock;
 import software.amazon.awssdk.services.bedrockruntime.model.ConversationRole;
@@ -69,7 +73,17 @@ public class BedrockLlmClient implements LlmClient {
             }
             converse.toolConfig(tools.build());
         }
-        return toResponse(bedrock.converse(converse.build()));
+        try {
+            return toResponse(bedrock.converse(converse.build()));
+        } catch (BedrockRuntimeException e) {
+            // Only throttling is retried (by the gateway). Any other service error, 5xx included, propagates as is.
+            if (e instanceof ThrottlingException || e.isThrottlingException() || e.statusCode() == 429) {
+                throw new LlmThrottledException("The model service is throttling requests", e);
+            }
+            throw e;
+        } catch (ApiCallTimeoutException | ApiCallAttemptTimeoutException e) {
+            throw new LlmTimeoutException(0);
+        }
     }
 
     // ---- Request mapping ---------------------------------------------------------------------

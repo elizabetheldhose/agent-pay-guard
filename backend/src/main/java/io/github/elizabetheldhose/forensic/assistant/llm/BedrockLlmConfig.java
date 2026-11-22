@@ -1,6 +1,8 @@
 package io.github.elizabetheldhose.forensic.assistant.llm;
 
 import io.github.elizabetheldhose.forensic.assistant.AssistantProperties;
+import io.github.elizabetheldhose.forensic.assistant.task.LlmLimits;
+import software.amazon.awssdk.retries.DefaultRetryStrategy;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -22,7 +24,7 @@ import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
 public class BedrockLlmConfig {
 
     @Bean
-    public BedrockRuntimeClient assistantBedrockRuntimeClient(AssistantProperties properties,
+    public BedrockRuntimeClient assistantBedrockRuntimeClient(AssistantProperties properties, LlmLimits limits,
                                                               @Value("${aws.region:ap-south-1}") String awsRegion) {
         String region = properties.llm().region().isBlank() ? awsRegion : properties.llm().region();
         return BedrockRuntimeClient.builder()
@@ -30,7 +32,11 @@ public class BedrockLlmConfig {
                 .credentialsProvider(DefaultCredentialsProvider.create())
                 .httpClientBuilder(ApacheHttpClient.builder())
                 .overrideConfiguration(ClientOverrideConfiguration.builder()
-                        .apiCallTimeout(properties.maxDuration())
+                        // MeteredLlm enforces the per-call timeout and is the one that retries (throttling only,
+                        // 3 attempts in all). The SDK must not retry on its own, and this is just a backstop
+                        // slightly later than the gateway's own timeout.
+                        .retryStrategy(DefaultRetryStrategy.doNotRetry())
+                        .apiCallTimeout(limits.caps().callTimeout().plusSeconds(5))
                         .build())
                 .build();
     }

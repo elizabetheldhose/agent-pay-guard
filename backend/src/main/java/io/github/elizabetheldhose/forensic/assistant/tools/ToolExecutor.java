@@ -11,6 +11,8 @@ import io.github.elizabetheldhose.forensic.assistant.task.AssistantRepository;
 import io.github.elizabetheldhose.forensic.assistant.task.AssistantRepository.AdditionRow;
 import io.github.elizabetheldhose.forensic.assistant.task.AssistantRepository.TaskRow;
 import io.github.elizabetheldhose.forensic.assistant.task.AssistantRepository.UsualItem;
+import io.github.elizabetheldhose.forensic.assistant.task.LimitReachedException;
+import io.github.elizabetheldhose.forensic.assistant.task.LlmLimits;
 import io.github.elizabetheldhose.forensic.assistant.task.TaskEventService;
 import io.github.elizabetheldhose.forensic.assistant.task.TaskLifecycle;
 import io.github.elizabetheldhose.forensic.assistant.task.TaskScope;
@@ -65,12 +67,14 @@ public class ToolExecutor {
     private final TaskEventService events;
     private final TaskLifecycle lifecycle;
     private final AssistantLedger ledger;
+    private final LlmLimits limits;
     private final ObjectMapper json;
     private final Clock clock;
 
     public ToolExecutor(ToolSchemas schemas, AssistantRepository repository, AssistantCatalog catalog,
                         CartService carts, GateClient gate, TaskEventService events, TaskLifecycle lifecycle,
-                        AssistantLedger ledger, ObjectMapper json, Clock clock) {
+                        AssistantLedger ledger, LlmLimits limits, ObjectMapper json, Clock clock) {
+        this.limits = limits;
         this.schemas = schemas;
         this.repository = repository;
         this.catalog = catalog;
@@ -104,7 +108,7 @@ public class ToolExecutor {
             case ToolSchemas.ADD_TO_CART -> addToCart(ctx, args.get("slug").asText(), args.get("qty").asInt());
             case ToolSchemas.SET_QUANTITY -> setQuantity(ctx, args.get("slug").asText(), args.get("qty").asInt());
             case ToolSchemas.REMOVE_FROM_CART -> removeFromCart(ctx, args.get("slug").asText());
-            case ToolSchemas.REQUEST_PAYMENT -> requestPayment(ctx);
+            case ToolSchemas.REQUEST_PAYMENT -> modelRequestsPayment(ctx);
             case ToolSchemas.FINISH -> finish(ctx, args.get("summary").asText());
             default -> reject(ctx, call.name(), "unknown_tool", null, null, "Unknown tool.");
         };
@@ -361,6 +365,28 @@ public class ToolExecutor {
     }
 
     // ---- Payment and finishing ---------------------------------------------------------------
+
+    /**
+     * The model asked to pay. This counts against the per-task cap whatever comes of it (blocked by the scope,
+     * rejected by the gate, waiting for pending additions), so a rejected request cannot simply be asked again.
+     * Over the cap, the task stops with STOPPED_LIMIT before anything is sent.
+     */
+    private Outcome modelRequestsPayment(TaskContext ctx) {
+        int max = limits.caps().maxPaymentRequests();
+        if (!repository.tryCountPaymentRequest(ctx.taskId, max)) {
+            throw new LimitReachedException(LimitReachedException.Limit.PAYMENTS, max,
+                    repository.find(ctx.taskId).orElseThrow().paymentRequests());
+        }
+        return requestPayment(ctx);
+    }
+
+    /**
+     * Sends the payment the model already asked for, after the user decided the pending additions. Code, not the
+     * model, makes this request, so it is not counted again.
+     */
+    public Outcome resumePayment(TaskContext ctx) {
+        return requestPayment(ctx);
+    }
 
     private Outcome requestPayment(TaskContext ctx) {
         repository.setPaymentRequested(ctx.taskId);

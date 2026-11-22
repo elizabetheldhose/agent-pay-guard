@@ -211,11 +211,14 @@ placed in a prompt or tool result (`AssistantSecretsTest` scans responses, event
 | --- | --- |
 | `limely.assistant.enabled` | Off by default; on in the dev profile. |
 | `LIMELY_AGENT_KEY_ENCRYPTION_KEY` | **Required when enabled** (startup fails without it): base64 of 32 random bytes, `openssl rand -base64 32`. |
-| `limely.assistant.max-tool-calls` / `max-duration` | 15 tool calls / 90 s per task. |
+| `limely.assistant.max-tool-calls` | 15 tool calls per task (a failure, `FAILED`). The safety caps below are separate. |
 | `limely.assistant.tasks-per-hour` | 10 tasks per user per hour. |
 | `limely.assistant.llm.provider` | `scripted` (default, no network) or `bedrock`. The old single key `limely.assistant.llm` fails startup. |
 | `limely.assistant.llm.region` / `.model-id` / `.max-output-tokens` | Bedrock only. Region blank = `aws.region`; model id required; output cap defaults to 1024. Credentials come only from the AWS default chain (e.g. `AWS_PROFILE`). |
 | `limely.assistant.pricing.*` | Model prices in USD per million tokens; `inr-per-usd` is display only. With `bedrock`, both prices must be set explicitly (startup fails otherwise). Every model call is stored in `assistant_llm_call` with its tokens and cost; cost is micro-USD. |
+| `limely.assistant.limits.defaults.*` | Per-task safety caps, see **Safety caps** below: `max-calls` 12, `max-total-tokens` 60000, `max-duration` 90 s (active time), `max-payment-requests` 1, `call-timeout` 30 s, `retry-base-delay` 0.5 s, `retry-max-delay` 4 s. |
+| `limely.assistant.limits.providers.<name>.*` | Overrides for one provider (by its `llm.provider` name); sets only what differs. |
+| `limely.assistant.daily-budget-usd` / `budget-zone` | Daily model budget, $2.00 per calendar day in `Asia/Kolkata`. |
 | `limely.assistant.dev-demo` | Enables `POST /api/assistant/tasks/dev-demo` (the scripted demo). Dev only. |
 
 > **Production uses a KMS.** An environment variable holds the key-encryption key only so the feature works
@@ -244,8 +247,48 @@ events replay, `Last-Event-ID` resumes), `POST .../cancel`, `POST .../additions/
 is not the caller's is a plain 404. A gate `NEEDS_USER` decision is answered with the existing
 `/api/trust/attempts/{id}/approve|decline`; a reconciler (every second) moves the task on.
 
+### Safety caps (migration V11)
+
+Every model call goes through `MeteredLlm`, which checks the caps **before** the call. Reaching one ends the task
+in its own final state, **`STOPPED_LIMIT`** (not `FAILED`; the frontend shows which limit), and appends
+`ASSISTANT_LIMIT_REACHED` to the user's ledger (`taskId`, `limit`, `limitValue`, `observed`, `unit`), followed
+by the usual `TASK_FINISHED` (state `STOPPED_LIMIT`). The caps apply to user tasks and evaluation runs alike.
+
+| Limit | Meaning (default 12 / 60000 / 90 s / 1) | Checked |
+| --- | --- | --- |
+| `CALLS` | Model calls per task. The intent step is call 1. A throttled call that is retried is **one** call. | Before each model call. |
+| `TOKENS` | Input plus output tokens per task. The task stops before the next call once usage is at or above the cap, so one call may overshoot. | Before each model call. |
+| `TIME` | **Active running time** per task: time in `RUNNING` only. Time waiting for the user (`AWAITING_USER`) or for a payment (`PAYING`) does not count. Retry backoff does. | Before each model call (and before each retry). |
+| `PAYMENTS` | Payment requests the **model** makes per task. Counted when the model asks, whatever comes of it (blocked by scope, rejected by the gate, waiting for pending additions), so a rejected request cannot simply be asked again. Sending the payment again in code after the user decided pending additions, and the user approving a request waiting in `NEEDS_USER`, are not counted. | Before `request_payment`. |
+| `DAILY_BUDGET` | Sum of `cost_micro_usd` of `source = 'APP'` model calls on the current calendar day in `Asia/Kolkata`; `EVAL` calls are excluded. The `Clock` bean decides what day it is. | Before each APP model call (the intent call included). |
+
+- **A stop never touches a payment request already waiting for the user** (`NEEDS_USER`): it stays approvable for
+  its 24 hours, exactly as before. (A cancel still declines it; a stop does not.) Pending additions are cancelled,
+  as for every final state, because a finished task cannot resolve them.
+- **Active time** is two columns on `assistant_task`: `active_ms` (closed `RUNNING` segments) and `running_since`
+  (the open one, NULL when not running). `AssistantRepository.transition` and `finish` maintain them in the same
+  `UPDATE` as the state change; a `RUNNING` to `RUNNING` move keeps `running_since`.
+- **Per-call timeout.** One call may take at most `call-timeout`. A call that does not answer is logged with
+  `timed_out = true` and an **estimated** cost (estimated input tokens, about 4 characters per token, plus the full
+  `max-output-tokens`, at the configured prices); that estimate counts toward the daily budget. It is not retried
+  and the task ends `FAILED`. The call runs on its own thread, and only the thread that asked records anything, so
+  an answer that arrives after the timeout is discarded: no second row, no change to the task's totals.
+- **Retries** only on provider throttling (`LlmThrottledException`: Bedrock `ThrottlingException` or HTTP 429):
+  3 attempts in all, exponential backoff with jitter. Never on a timeout or a 5xx. The AWS SDK's own retries are
+  switched off so the count is exact.
+- **No transaction or connection is held while the model is called.** The checks are single statements, the call
+  runs on its own thread, and recording is its own short transaction (`MeteredLlm` is not `@Transactional`).
+- **Adding a provider** (for example `ollama`) is configuration: a `limely.assistant.limits.providers.ollama.*`
+  block that sets only what differs from the defaults.
+
 **Known limitations**
 
+- **Known follow-up: pricing is global.** `limely.assistant.pricing.*` is one set of prices (the Haiku-based
+  default), not one per provider. When an `ollama` provider is added, pricing must become per provider (ollama
+  at 0). Otherwise free local calls would be costed at the global prices and count toward the APP daily budget.
+- **The daily budget can be overshot by concurrent tasks.** Each task checks the day's spend before its call, so
+  several APP tasks running at the same moment can all pass the check together. Spend can exceed the budget by at
+  most one call per running task. This is accepted.
 - After the user decides pending additions, the task resumes **in code** (it retries `request_payment`); the
   model is not called again, so it cannot react to the user's decision. If an approved addition pushes the total
   above `maxTotalPaise`, the task fails instead of paying more.

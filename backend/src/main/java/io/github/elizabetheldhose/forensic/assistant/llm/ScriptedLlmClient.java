@@ -14,6 +14,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
@@ -33,6 +34,7 @@ public class ScriptedLlmClient implements LlmClient {
     private final List<LlmRequest> recorded = Collections.synchronizedList(new ArrayList<>());
     private volatile Supplier<Script> fallback;
     private volatile IntConsumer beforeAgentCall;
+    private volatile Consumer<LlmRequest> beforeGenerate;
 
     private static final class Run {
         final Script script;
@@ -62,6 +64,15 @@ public class ScriptedLlmClient implements LlmClient {
         this.beforeAgentCall = hook;
     }
 
+    /**
+     * Test hook: called at the very start of every attempt, before anything is recorded or any script step is
+     * used. It may throw (a throttle, a 5xx) or block (a slow call) without costing the script a step, so a
+     * retried attempt gets the same step again.
+     */
+    public void setBeforeGenerate(Consumer<LlmRequest> hook) {
+        this.beforeGenerate = hook;
+    }
+
     public List<LlmRequest> recorded() {
         synchronized (recorded) {
             return new ArrayList<>(recorded);
@@ -75,10 +86,15 @@ public class ScriptedLlmClient implements LlmClient {
         runs.clear();
         recorded.clear();
         beforeAgentCall = null;
+        beforeGenerate = null;
     }
 
     @Override
     public LlmResponse generate(LlmRequest request) {
+        Consumer<LlmRequest> before = beforeGenerate;
+        if (before != null) {
+            before.accept(request);
+        }
         recorded.add(request);
         if (request.phase() == Phase.INTENT) {
             Script script = takeScript();

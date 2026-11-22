@@ -28,6 +28,20 @@ public class TestAuthConfig {
         return new MutableClock();
     }
 
+    /** The assistant's safety caps, which a test may change for its own duration (reset before every test). */
+    @Bean
+    @Primary
+    public MutableLlmLimits mutableLlmLimits(io.github.elizabetheldhose.forensic.assistant.AssistantProperties properties) {
+        return new MutableLlmLimits(properties);
+    }
+
+    /** Retry backoff without waiting: records the waits and moves the pinned clock instead. */
+    @Bean
+    @Primary
+    public RecordingSleeper recordingSleeper(MutableClock clock) {
+        return new RecordingSleeper(clock);
+    }
+
     /** Lets a test kill the executor after the processor answered and before the result is saved. */
     @Bean
     @Primary

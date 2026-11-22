@@ -12,8 +12,17 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Hard limits, rate limit, cancel, and a scope that cannot change. Scripted model only. */
+/**
+ * Hard limits, rate limit, cancel, and a scope that cannot change. Scripted model only.
+ * The model-call cap is raised here (default 12) so the 15-step tool limit can still be exercised on its own;
+ * the call cap itself is tested in {@link AssistantSafetyCapsTest}.
+ */
 class AssistantLimitsTest extends AssistantTestSupport {
+    @org.junit.jupiter.api.BeforeEach
+    void raiseTheCallCap() {
+        limits.maxCalls(40);
+    }
+
     private static final String VEG = "[\"vegetables\"]";
     private static final String CARROT = "[{\"name\":\"carrot\",\"quantity\":1}]";
 
@@ -47,8 +56,12 @@ class AssistantLimitsTest extends AssistantTestSupport {
         assertThat(ledgerTypes(user)).contains("TASK_FINISHED");
     }
 
+    /**
+     * Was "fails with a clear reason" (FAILED). The 90 s limit is now the TIME cap: a task that has been running
+     * for 90 seconds is stopped before its next model call, as STOPPED_LIMIT (not FAILED), with the limit named.
+     */
     @Test
-    void aTaskThatRunsPastNinetySecondsFailsWithAClearReason() throws Exception {
+    void aTaskThatRunsPastNinetySecondsIsStoppedWithAClearReason() throws Exception {
         User user = userWithMandate();
         clock.set(clock.instant());
         // After the second model call, 100 seconds pass.
@@ -61,10 +74,19 @@ class AssistantLimitsTest extends AssistantTestSupport {
                 call("get_cart", "{}"), call("get_cart", "{}"), call("get_cart", "{}"), call("get_cart", "{}")))
                 .get("id").asText();
 
-        assertThat(await(id, "FAILED")).isEqualTo("FAILED");
-        assertThat(task(user, id).get("failReason").asText()).contains("90 seconds");
+        assertThat(await(id, "STOPPED_LIMIT")).isEqualTo("STOPPED_LIMIT");
+        awaitCondition(() -> ledgerTypes(user).contains("TASK_FINISHED"), "TASK_FINISHED in the ledger");
+        JsonNode stopped = task(user, id);
+        assertThat(stopped.get("state").asText()).isEqualTo("STOPPED_LIMIT");
+        assertThat(stopped.get("failReason").asText()).contains("90 seconds");
+        assertThat(stopped.get("summary").asText()).contains("90 seconds");
+        assertThat(stopped.get("limit").get("kind").asText()).isEqualTo("TIME");
+        assertThat(stopped.get("limit").get("limitValue").asLong()).isEqualTo(90);
+        assertThat(stopped.get("limit").get("observed").asLong()).isEqualTo(100);
         assertThat(jdbc.queryForObject("SELECT tool_calls FROM assistant_task WHERE id = ?::uuid", Integer.class, id))
                 .isLessThan(4);
+        assertThat(eventTypes(id).getLast()).isEqualTo("STOPPED_LIMIT");
+        assertThat(ledgerTypes(user)).contains("ASSISTANT_LIMIT_REACHED", "TASK_FINISHED");
     }
 
     // ---- Rate limit and one task at a time ----------------------------------------------------------
