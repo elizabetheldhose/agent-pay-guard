@@ -82,6 +82,7 @@ public class MeteredLlm {
     public LlmResponse call(UUID taskId, String source, LlmRequest request) {
         Caps caps = limits.caps();
         checkBeforeCall(taskId, source, caps);
+        checkContextWindow(request);
         repository.countModelCall(taskId);
 
         for (int attempt = 1; ; attempt++) {
@@ -133,7 +134,26 @@ public class MeteredLlm {
         }
     }
 
+    /** Whether the INTENT step is guaranteed to answer through submit_scope (see {@link LlmClient#forcesToolChoice}). */
+    public boolean forcesToolChoice() {
+        return llm.forcesToolChoice();
+    }
+
     // ---- Checks before a call -----------------------------------------------------------------------
+
+    /**
+     * For a provider with a fixed context window: refuse a request that, with room for the reply, would not fit.
+     * Runs before the call is counted, so nothing is counted or recorded for a request that was never sent.
+     * The estimate is deliberately pessimistic (3 characters per token).
+     */
+    private void checkContextWindow(LlmRequest request) {
+        limits.contextGuardTokens().ifPresent(guard -> {
+            long estimate = (characters(request) + 2) / 3 + properties.llm().maxOutputTokens();
+            if (estimate >= guard) {
+                throw new ContextWindowExceededException(estimate, guard);
+            }
+        });
+    }
 
     private void checkBeforeCall(UUID taskId, String source, Caps caps) {
         TaskRow task = repository.find(taskId).orElseThrow();
@@ -198,13 +218,18 @@ public class MeteredLlm {
     private void record(UUID taskId, String source, LlmRequest request, Usage usage, boolean timedOut) {
         AssistantProperties.Llm settings = properties.llm();
         repository.recordLlmCall(taskId, source, request.phase().name(), settings.provider(),
-                settings.bedrock() ? settings.modelId() : settings.provider(), usage.inputTokens(),
+                settings.bedrock() || settings.usesOllama() ? settings.modelId() : settings.provider(), usage.inputTokens(),
                 usage.outputTokens(), costs.microUsd(usage.inputTokens(), usage.outputTokens()), clock.instant(),
                 timedOut);
     }
 
     /** About four characters per token over everything sent to the model: the same stand-in the scripted client uses. */
     public static long estimateInputTokens(LlmRequest request) {
+        return Math.max(1, characters(request) / 4);
+    }
+
+    /** Characters in everything sent to the model: system prompt, messages, tool calls and tool definitions. */
+    private static long characters(LlmRequest request) {
         long chars = request.systemPrompt() == null ? 0 : request.systemPrompt().length();
         if (request.messages() != null) {
             for (var message : request.messages()) {
@@ -222,6 +247,6 @@ public class MeteredLlm {
                         + String.valueOf(tool.inputSchema()).length();
             }
         }
-        return Math.max(1, chars / 4);
+        return chars;
     }
 }

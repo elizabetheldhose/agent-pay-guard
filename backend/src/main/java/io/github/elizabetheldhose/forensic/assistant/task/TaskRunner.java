@@ -9,7 +9,10 @@ import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.LlmResponse;
 import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.Message;
 import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.Phase;
 import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.ToolCall;
+import io.github.elizabetheldhose.forensic.assistant.llm.LlmContextTruncatedException;
+import io.github.elizabetheldhose.forensic.assistant.llm.LlmModelNotFoundException;
 import io.github.elizabetheldhose.forensic.assistant.llm.LlmTimeoutException;
+import io.github.elizabetheldhose.forensic.assistant.llm.LlmUnavailableException;
 import io.github.elizabetheldhose.forensic.assistant.task.AssistantRepository.TaskRow;
 import io.github.elizabetheldhose.forensic.assistant.task.AssistantRepository.UsualItem;
 import io.github.elizabetheldhose.forensic.assistant.tools.TaskContext;
@@ -88,6 +91,30 @@ public class TaskRunner {
                         + " seconds to answer, so I stopped");
             } catch (RuntimeException e) {
                 log.warn("Assistant task {} could not be closed after a model timeout: {}", taskId,
+                        e.getClass().getSimpleName());
+            }
+        } catch (LlmModelNotFoundException missing) {
+            try {
+                lifecycle.end(taskId, "FAILED", missing.reason());
+            } catch (RuntimeException e) {
+                log.warn("Assistant task {} could not be closed after a missing model: {}", taskId,
+                        e.getClass().getSimpleName());
+            }
+        } catch (LlmUnavailableException unavailable) {
+            try {
+                lifecycle.end(taskId, "FAILED", LlmUnavailableException.REASON);
+            } catch (RuntimeException e) {
+                log.warn("Assistant task {} could not be closed after the model was unreachable: {}", taskId,
+                        e.getClass().getSimpleName());
+            }
+        } catch (ContextWindowExceededException | LlmContextTruncatedException overflow) {
+            // Not a cap: the local model's context window cannot hold this task. Nothing was (or can be) used.
+            String reason = overflow instanceof LlmContextTruncatedException
+                    ? LlmContextTruncatedException.REASON : ContextWindowExceededException.REASON;
+            try {
+                lifecycle.end(taskId, "FAILED", reason);
+            } catch (RuntimeException e) {
+                log.warn("Assistant task {} could not be closed after a context overflow: {}", taskId,
                         e.getClass().getSimpleName());
             }
         } catch (RuntimeException e) {

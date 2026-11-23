@@ -1,6 +1,7 @@
 package io.github.elizabetheldhose.forensic.assistant;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 import java.math.BigDecimal;
@@ -45,19 +46,76 @@ public record AssistantProperties(
             @DefaultValue("scripted") String provider,
             @DefaultValue("") String region,
             @DefaultValue("") String modelId,
-            @DefaultValue("1024") int maxOutputTokens
+            @DefaultValue("1024") int maxOutputTokens,
+            @DefaultValue Ollama ollama
     ) {
+        @ConstructorBinding
+        public Llm {
+        }
+
+        public Llm(String provider, String region, String modelId, int maxOutputTokens) {
+            this(provider, region, modelId, maxOutputTokens, new Ollama(null, 16384, null, 0.85, 0.95, null, null));
+        }
+
         public boolean bedrock() {
             return "bedrock".equals(provider);
         }
+
+        public boolean usesOllama() {
+            return "ollama".equals(provider);
+        }
     }
 
-    /** Model prices in USD per million tokens (Bedrock bills in USD); inrPerUsd is for display only. */
+    /**
+     * Settings for provider {@code ollama}; the model name is {@code llm.model-id}.
+     *
+     * @param baseUrl           where Ollama listens
+     * @param numCtx            context window sent with every request; keep it constant, a change reloads the model
+     * @param keepAlive         how long Ollama keeps the model loaded after a call (for example 10m)
+     * @param contextGuardRatio a request is not sent when (estimated prompt tokens + max-output-tokens) reaches
+     *                          this share of numCtx
+     * @param truncationRatio   a reply is discarded when the prompt tokens Ollama reports reach this share of numCtx
+     * @param temperature       sent only when set
+     * @param seed              sent only when set
+     */
+    public record Ollama(
+            @DefaultValue("http://localhost:11434") String baseUrl,
+            @DefaultValue("16384") int numCtx,
+            @DefaultValue("10m") String keepAlive,
+            @DefaultValue("0.85") double contextGuardRatio,
+            @DefaultValue("0.95") double truncationRatio,
+            Double temperature,
+            Integer seed
+    ) {
+        public Ollama {
+            baseUrl = baseUrl == null ? "http://localhost:11434" : baseUrl;
+            keepAlive = keepAlive == null ? "10m" : keepAlive;
+        }
+    }
+
+    /**
+     * Model prices in USD per million tokens (Bedrock bills in USD); inrPerUsd is for display only.
+     * {@code providers} holds per-provider prices that replace the two global ones; for {@code ollama}, with no
+     * entry, both are 0 (a local model costs nothing).
+     */
     public record Pricing(
             @DefaultValue("3.00") BigDecimal inputUsdPerMillion,
             @DefaultValue("15.00") BigDecimal outputUsdPerMillion,
-            @DefaultValue("85") BigDecimal inrPerUsd
-    ) {}
+            @DefaultValue("85") BigDecimal inrPerUsd,
+            Map<String, Price> providers
+    ) {
+        @ConstructorBinding
+        public Pricing {
+            providers = providers == null ? Map.of() : providers;
+        }
+
+        public Pricing(BigDecimal inputUsdPerMillion, BigDecimal outputUsdPerMillion, BigDecimal inrPerUsd) {
+            this(inputUsdPerMillion, outputUsdPerMillion, inrPerUsd, null);
+        }
+    }
+
+    /** One provider's prices; a value left unset falls back to the provider's built-in price, else the global one. */
+    public record Price(BigDecimal inputUsdPerMillion, BigDecimal outputUsdPerMillion) {}
 
     /**
      * Per-task safety caps. {@code defaults} apply to every provider; an entry in {@code providers}, keyed by

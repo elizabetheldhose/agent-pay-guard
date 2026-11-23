@@ -13,7 +13,10 @@ import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.Message;
 import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.Phase;
 import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.ToolCall;
 import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient.ToolDefinition;
+import io.github.elizabetheldhose.forensic.assistant.llm.LlmContextTruncatedException;
+import io.github.elizabetheldhose.forensic.assistant.llm.LlmModelNotFoundException;
 import io.github.elizabetheldhose.forensic.assistant.llm.LlmTimeoutException;
+import io.github.elizabetheldhose.forensic.assistant.llm.LlmUnavailableException;
 import io.github.elizabetheldhose.forensic.assistant.llm.Script;
 import io.github.elizabetheldhose.forensic.assistant.llm.ScriptedLlmClient;
 import io.github.elizabetheldhose.forensic.assistant.task.AssistantRepository.AdditionRow;
@@ -189,10 +192,23 @@ public class TaskService {
                     .put("category", u.categorySlug()).put("usualQuantity", u.usualQuantity()));
             String prompt = "User request: " + message + "\n\nTrusted data about this user: " + trusted;
 
+            List<ToolDefinition> scopeTools = List.of(scopeTool());
             LlmResponse response = llm.call(id, new LlmRequest(Phase.INTENT, id.toString(), Prompts.INTENT,
-                    List.of(Message.user(prompt)), List.of(scopeTool()), facts));
-            ToolCall call = response.toolCalls() == null ? null : response.toolCalls().stream()
-                    .filter(c -> LlmClient.SUBMIT_SCOPE.equals(c.name())).findFirst().orElse(null);
+                    List.of(Message.user(prompt)), scopeTools, facts));
+            ToolCall call = scopeCall(response);
+            if (call == null && !llm.forcesToolChoice()) {
+                // The model cannot be forced to call submit_scope and answered in plain text. Ask once more,
+                // as a normal counted call. Nothing is ever read out of the plain text.
+                LlmResponse second = llm.call(id, new LlmRequest(Phase.INTENT, id.toString(), Prompts.INTENT,
+                        List.of(Message.user(prompt),
+                                Message.assistant(abbreviate(response.text()), List.of()),
+                                Message.user(SCOPE_REMINDER)),
+                        scopeTools, facts));
+                call = scopeCall(second);
+                if (call == null) {
+                    throw new TaskScope.Invalid("the model did not submit a scope after a second try");
+                }
+            }
             if (call == null) {
                 throw new TaskScope.Invalid("The model did not return a scope.");
             }
@@ -216,10 +232,34 @@ public class TaskService {
         } catch (LlmTimeoutException timeout) {
             lifecycle.end(id, "FAILED", "The model took longer than " + timeout.timeoutSeconds()
                     + " seconds to answer, so I stopped");
+        } catch (LlmModelNotFoundException missing) {
+            lifecycle.end(id, "FAILED", missing.reason());
+        } catch (LlmUnavailableException unavailable) {
+            lifecycle.end(id, "FAILED", LlmUnavailableException.REASON);
+        } catch (ContextWindowExceededException tooLong) {
+            lifecycle.end(id, "FAILED", ContextWindowExceededException.REASON);
+        } catch (LlmContextTruncatedException truncated) {
+            lifecycle.end(id, "FAILED", LlmContextTruncatedException.REASON);
         } catch (JsonProcessingException | RuntimeException e) {
             log.warn("Assistant intent step failed for task {}: {}", id, e.getClass().getSimpleName());
             lifecycle.end(id, "FAILED", "I couldn't understand that request");
         }
+    }
+
+    private static final String SCOPE_REMINDER =
+            "Your last reply was plain text. Reply only by calling submit_scope with the scope. Do not write any text.";
+
+    private static ToolCall scopeCall(LlmResponse response) {
+        return response.toolCalls() == null ? null : response.toolCalls().stream()
+                .filter(c -> LlmClient.SUBMIT_SCOPE.equals(c.name())).findFirst().orElse(null);
+    }
+
+    /** Keeps a plain-text reply short enough not to eat the context window when it is sent back. */
+    private static String abbreviate(String text) {
+        if (text == null) {
+            return "";
+        }
+        return text.length() > 1000 ? text.substring(0, 1000) : text;
     }
 
     private ToolDefinition scopeTool() throws JsonProcessingException {

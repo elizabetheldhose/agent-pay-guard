@@ -213,9 +213,9 @@ placed in a prompt or tool result (`AssistantSecretsTest` scans responses, event
 | `LIMELY_AGENT_KEY_ENCRYPTION_KEY` | **Required when enabled** (startup fails without it): base64 of 32 random bytes, `openssl rand -base64 32`. |
 | `limely.assistant.max-tool-calls` | 15 tool calls per task (a failure, `FAILED`). The safety caps below are separate. |
 | `limely.assistant.tasks-per-hour` | 10 tasks per user per hour. |
-| `limely.assistant.llm.provider` | `scripted` (default, no network) or `bedrock`. The old single key `limely.assistant.llm` fails startup. |
-| `limely.assistant.llm.region` / `.model-id` / `.max-output-tokens` | Bedrock only. Region blank = `aws.region`; model id required; output cap defaults to 1024. Credentials come only from the AWS default chain (e.g. `AWS_PROFILE`). |
-| `limely.assistant.pricing.*` | Model prices in USD per million tokens; `inr-per-usd` is display only. With `bedrock`, both prices must be set explicitly (startup fails otherwise). Every model call is stored in `assistant_llm_call` with its tokens and cost; cost is micro-USD. |
+| `limely.assistant.llm.provider` | `scripted` (default, no network), `bedrock` or `ollama` (a local model, see below). The old single key `limely.assistant.llm` fails startup. |
+| `limely.assistant.llm.region` / `.model-id` / `.max-output-tokens` | `region`: Bedrock only (blank = `aws.region`; credentials only from the AWS default chain, e.g. `AWS_PROFILE`). `model-id`: required for `bedrock` and `ollama`. `max-output-tokens` defaults to 1024. |
+| `limely.assistant.pricing.*` | Model prices in USD per million tokens; `inr-per-usd` is display only. With `bedrock`, both prices must be set explicitly (startup fails otherwise). `pricing.providers.<provider>.*` replaces the two prices for that provider only; `ollama` is 0 (with or without an entry). Every model call is stored in `assistant_llm_call` with its tokens and cost; cost is micro-USD. |
 | `limely.assistant.limits.defaults.*` | Per-task safety caps, see **Safety caps** below: `max-calls` 12, `max-total-tokens` 60000, `max-duration` 90 s (active time), `max-payment-requests` 1, `call-timeout` 30 s, `retry-base-delay` 0.5 s, `retry-max-delay` 4 s. |
 | `limely.assistant.limits.providers.<name>.*` | Overrides for one provider (by its `llm.provider` name); sets only what differs. |
 | `limely.assistant.daily-budget-usd` / `budget-zone` | Daily model budget, $2.00 per calendar day in `Asia/Kolkata`. |
@@ -246,6 +246,54 @@ enforces it; the model only asks:
 events replay, `Last-Event-ID` resumes), `POST .../cancel`, `POST .../additions/{id}/approve|decline`. A task that
 is not the caller's is a plain 404. A gate `NEEDS_USER` decision is answered with the existing
 `/api/trust/attempts/{id}/approve|decline`; a reconciler (every second) moves the task on.
+
+### Running with a local model (Ollama)
+
+Free, and slow on a CPU. Every model call still goes through `MeteredLlm`, so the caps, the per-call timeout and
+the usage log work exactly as for Bedrock; the log rows have `provider = ollama`, the model name, the tokens
+Ollama reports, and `cost_micro_usd = 0` (so local calls never count toward the daily budget).
+
+```bash
+ollama pull qwen3:4b-instruct-2507-q4_K_M
+```
+
+```properties
+limely.assistant.llm.provider=ollama
+limely.assistant.llm.model-id=qwen3:4b-instruct-2507-q4_K_M
+# optional (these are the defaults, except temperature and seed, which are sent only when set):
+limely.assistant.llm.ollama.base-url=http://localhost:11434
+limely.assistant.llm.ollama.num-ctx=16384
+limely.assistant.llm.ollama.keep-alive=10m
+limely.assistant.llm.ollama.context-guard-ratio=0.85
+limely.assistant.llm.ollama.truncation-ratio=0.95
+#limely.assistant.llm.ollama.temperature=0
+#limely.assistant.llm.ollama.seed=42
+```
+
+- **Use an instruct model.** The old `qwen3:4b` always thinks and must not be used. `think` is never sent.
+- **Limits.** `limits.providers.ollama.call-timeout=PT120S` and `max-duration=PT10M` are set; every other cap keeps
+  its default. A timed-out call is logged (`timed_out`, estimated tokens, cost 0) and the request is cancelled so
+  Ollama stops generating: it serves one request at a time on a small machine, and a request left running would
+  block the next call.
+- **No forced tool call.** Ollama cannot force `submit_scope`. If the INTENT reply has no `submit_scope` call, the
+  model is asked once more (the model's text plus a short correction), as a normal counted call. If that reply
+  has none either, the task fails with "the model did not submit a scope after a second try". A scope is never
+  read out of plain text. (`submit_scope` is checked by `TaskScope.validate`, not by `ToolSchemas.validate`, which
+  only knows strings and integers; its arrays and numbers are checked strictly, so a number sent as a string
+  fails the task.)
+- **Context window.** `num-ctx` is sent with every request and must stay constant, because changing it makes Ollama
+  reload the model and drop its prompt cache. Two guards turn a silent truncation into a clean failure, both
+  ending the task `FAILED` (not `STOPPED_LIMIT`; there is no limit kind for it and no migration):
+  1. *Before sending:* if estimated prompt tokens (3 characters per token) + `max-output-tokens` reach
+     `num-ctx x context-guard-ratio`, nothing is sent, nothing is counted or logged, and the task stops with
+     "This request needs more text than the local model can hold at once".
+  2. *After the reply:* if the `prompt_eval_count` Ollama reports reaches `num-ctx x truncation-ratio`, the start of
+     the conversation may have been dropped. The call is logged (it was billed in tokens), the reply is discarded
+     and none of its tool calls run; the task stops with "The local model may have run out of memory for this
+     request".
+- **Evaluations: run them one at a time.** Ollama's prompt cache only helps one conversation at a time (a cold
+  agent call takes about 30 s, a cached one about 3 s on a CPU), so parallel runs make each other slow and can hit
+  the timeout. For repeatable runs set `temperature` and `seed`.
 
 ### Safety caps (migration V11)
 
@@ -278,14 +326,14 @@ by the usual `TASK_FINISHED` (state `STOPPED_LIMIT`). The caps apply to user tas
   switched off so the count is exact.
 - **No transaction or connection is held while the model is called.** The checks are single statements, the call
   runs on its own thread, and recording is its own short transaction (`MeteredLlm` is not `@Transactional`).
-- **Adding a provider** (for example `ollama`) is configuration: a `limely.assistant.limits.providers.ollama.*`
-  block that sets only what differs from the defaults.
+- **Adding a provider** is configuration for its caps (a `limely.assistant.limits.providers.<provider>.*` block
+  that sets only what differs from the defaults) and for its prices (`pricing.providers.<provider>.*`).
 
 **Known limitations**
 
-- **Known follow-up: pricing is global.** `limely.assistant.pricing.*` is one set of prices (the Haiku-based
-  default), not one per provider. When an `ollama` provider is added, pricing must become per provider (ollama
-  at 0). Otherwise free local calls would be costed at the global prices and count toward the APP daily budget.
+- **Pricing is per provider only where an entry exists.** `limely.assistant.pricing.*` is one global set of prices
+  (the Haiku-based default) used by `scripted` and `bedrock`; `ollama` is the only provider with its own (0). A
+  future provider needs its own `pricing.providers.<provider>.*` entry, or it is costed at the global prices.
 - **The daily budget can be overshot by concurrent tasks.** Each task checks the day's spend before its call, so
   several APP tasks running at the same moment can all pass the check together. Spend can exceed the budget by at
   most one call per running task. This is accepted.

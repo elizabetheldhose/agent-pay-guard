@@ -18,6 +18,14 @@ public interface LlmClient {
 
     LlmResponse generate(LlmRequest request);
 
+    /**
+     * Whether the INTENT step is guaranteed to answer through {@link #SUBMIT_SCOPE} (Bedrock forces the tool).
+     * A client that cannot force it (Ollama) may answer in plain text, so the caller re-asks once.
+     */
+    default boolean forcesToolChoice() {
+        return true;
+    }
+
     enum Phase { INTENT, AGENT }
 
     enum Role { USER, ASSISTANT, TOOL }

@@ -9,6 +9,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.ZoneId;
+import java.util.OptionalLong;
 
 /** The safety caps that apply to the configured provider, plus the app-wide daily budget. */
 @Component
@@ -20,11 +21,24 @@ public class LlmLimits {
     private final Caps caps;
     private final long dailyBudgetMicroUsd;
     private final ZoneId budgetZone;
+    private final OptionalLong contextGuardTokens;
 
     public LlmLimits(AssistantProperties properties) {
         this.caps = resolve(properties.limits(), properties.llm().provider());
         this.dailyBudgetMicroUsd = budgetMicroUsd(properties);
         this.budgetZone = zone(properties);
+        AssistantProperties.Ollama ollama = properties.llm().ollama();
+        this.contextGuardTokens = properties.llm().usesOllama()
+                ? OptionalLong.of((long) Math.floor(ollama.numCtx() * ollama.contextGuardRatio()))
+                : OptionalLong.empty();
+    }
+
+    /**
+     * For a provider with a fixed context window: the most (estimated prompt tokens + max-output-tokens) a request
+     * may reach before it is refused instead of sent. Empty for providers without one.
+     */
+    public OptionalLong contextGuardTokens() {
+        return contextGuardTokens;
     }
 
     /** Defaults, overridden field by field by the provider's own entry (if any). Fails on a non-positive value. */

@@ -26,13 +26,16 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * payment executor are switched off in tests; {@link #await} drives both, so time stays under test control.
  */
 public abstract class AssistantTestSupport extends TrustTestSupport {
-    @Autowired protected ScriptedLlmClient llm;
+    /** Absent when a test class runs another provider (the Ollama tests use a mock server instead). */
+    @Autowired(required = false) protected ScriptedLlmClient llm;
     @Autowired protected TaskReconciler reconciler;
     @Autowired protected PaymentExecutor paymentExecutor;
 
     @BeforeEach
     void resetScripts() {
-        llm.reset();
+        if (llm != null) {
+            llm.reset();
+        }
     }
 
     // ---- Setup -------------------------------------------------------------------------------

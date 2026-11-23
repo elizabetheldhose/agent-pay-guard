@@ -24,8 +24,22 @@ public class MutableLlmLimits extends LlmLimits {
         return changed != null ? changed : super.caps();
     }
 
+    private final AtomicReference<Long> guardOverride = new AtomicReference<>();
+
+    @Override
+    public java.util.OptionalLong contextGuardTokens() {
+        Long changed = guardOverride.get();
+        return changed != null ? java.util.OptionalLong.of(changed) : super.contextGuardTokens();
+    }
+
+    /** Only meaningful while the provider is ollama (the guard is off for the others, as configured). */
+    public void contextGuardTokens(long value) {
+        guardOverride.set(value);
+    }
+
     public void reset() {
         override.set(null);
+        guardOverride.set(null);
     }
 
     public void maxCalls(int value) {
