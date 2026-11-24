@@ -170,6 +170,13 @@ PENDING -> CANCELLED (the mandate or agent was revoked before the charge started
 
 **Revoking cancels what has not started.** Revoking a mandate or an agent cancels its `PENDING` payments in the same transaction: `CANCELLED`, the reservation returned to `reserved_period_start`, outbox `DONE`, ledger `PAYMENT_CANCELLED`. `EXECUTING` and `UNKNOWN` payments are never cancelled, because a charge may already exist at the processor.
 
+**One unresolved payment per user.** A user can have only one payment whose money is not settled: an `APPROVED` attempt whose execution state is `PENDING`, `EXECUTING`, `UNKNOWN` or `MANUAL_REVIEW` (`SUCCEEDED`, `FAILED` and `CANCELLED` are final; a `NEEDS_USER` attempt is not a payment yet). It holds across mandates and agents. While one exists:
+- a new attempt at the gate is stored as `REJECTED` with `failedCheck` `PAYMENT_IN_PROGRESS` and the reason "Your previous payment is still being confirmed." (HTTP 200, like every other decision; the check runs right after the nonce check);
+- approving a `NEEDS_USER` attempt answers 409 `payment_in_progress` and the attempt stays `NEEDS_USER`;
+- the assistant does not start a task (409 `payment_in_progress`).
+
+The partial unique index `uq_payment_attempt_user_unresolved` (V12) is the guarantee when two requests race past the check: the loser's transaction rolls back, the gate runs it again, and the check now stores the clean rejection. V12 first looks for users that already have more than one unresolved payment and, if it finds any, stops with a message naming them and changes nothing. A payment's state is a money decision, so settle those payments first (`MANUAL_REVIEW` ones with the dev-only resolve path below), then migrate again. A `MANUAL_REVIEW` payment blocks its user until someone settles it.
+
 **Ledger entries:** `PAYMENT_EXECUTING`, `PAYMENT_SUCCEEDED`, `PAYMENT_FAILED`, `PAYMENT_UNKNOWN`, `PAYMENT_RECONCILED` (a payment that was `UNKNOWN` reached its answer; the payload says the result and whether it was found by `QUERY` or a `RESEND`), `PAYMENT_MANUAL_REVIEW`, `PAYMENT_MANUAL_RESOLVED` (a person settled a `MANUAL_REVIEW` payment; followed by the usual `PAYMENT_SUCCEEDED` or `PAYMENT_FAILED` with `via: MANUAL`), `PAYMENT_CANCELLED`.
 
 **Configuration** (`limely.payments.*`, all in `application.properties`):

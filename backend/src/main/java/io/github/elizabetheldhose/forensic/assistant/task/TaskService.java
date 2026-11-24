@@ -41,6 +41,7 @@ import io.github.elizabetheldhose.forensic.trust.attempt.AttemptApprovalService;
 import io.github.elizabetheldhose.forensic.trust.crypto.Hashing;
 import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.MandateDto;
 import io.github.elizabetheldhose.forensic.trust.mandate.MandateService;
+import io.github.elizabetheldhose.forensic.trust.payment.UnresolvedPayments;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
@@ -79,6 +80,7 @@ public class TaskService {
     private final CostEstimator costs;
     private final CartService carts;
     private final AttemptApprovalService approvals;
+    private final UnresolvedPayments unresolvedPayments;
     private final ToolSchemas schemas;
     private final ObjectMapper json;
     private final Clock clock;
@@ -87,7 +89,7 @@ public class TaskService {
                        ManagedAgentService managedAgents, MandateService mandates, MeteredLlm llm,
                        ObjectProvider<ScriptedLlmClient> scripted, TaskRunner runner, TaskLifecycle lifecycle,
                        TaskEventService events, AssistantLedger ledger, CostEstimator costs, CartService carts,
-                       AttemptApprovalService approvals, ToolSchemas schemas, ObjectMapper json, Clock clock) {
+                       AttemptApprovalService approvals, UnresolvedPayments unresolvedPayments, ToolSchemas schemas, ObjectMapper json, Clock clock) {
         this.properties = properties;
         this.repository = repository;
         this.managedAgents = managedAgents;
@@ -101,6 +103,7 @@ public class TaskService {
         this.costs = costs;
         this.carts = carts;
         this.approvals = approvals;
+        this.unresolvedPayments = unresolvedPayments;
         this.schemas = schemas;
         this.json = json;
         this.clock = clock;
@@ -154,6 +157,12 @@ public class TaskService {
                 "assistant_not_enabled", "Turn on Limely Assistant first."));
         MandateDto mandate = activeMandate(userId, agent).orElseThrow(() -> TrustProblem.conflict(
                 "no_active_mandate", "Approve limits for the assistant first."));
+
+        // A new task starts from the current cart. While a payment is unresolved that cart may still hold the lines
+        // it is paying for, and the task's own payment would be refused anyway, so do not start one.
+        if (unresolvedPayments.exists(userId)) {
+            throw TrustProblem.conflict(UnresolvedPayments.CODE, UnresolvedPayments.MESSAGE);
+        }
 
         Instant now = clock.instant();
         int recent = repository.countSince(userId, now.minus(RATE_WINDOW));

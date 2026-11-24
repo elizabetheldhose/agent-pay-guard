@@ -11,7 +11,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 50 approved payments, random faults (one-shot and sticky) and simulated executor crashes for a
+ * 50 approved payments (one per user: a user can have only one unresolved payment), random faults (one-shot and sticky) and simulated executor crashes for a
  * few rounds, then the faults stop and recovery runs until it converges. What must hold at the end,
  * whatever order things went wrong in:
  * <ul>
@@ -32,7 +32,8 @@ class PaymentChaosTest extends PaymentTestSupport {
 
     @Test
     void fiftyPaymentsWithRandomFaultsConvergeToConsistentFinalStates() throws Exception {
-        List<UUID> attempts = approvedAttempts(50);
+        List<Payer> payers = payers(50);
+        List<UUID> attempts = approvedAttemptsOfDifferentUsers(payers);
         freezeClock();
         Random random = new Random(20260611L);
 
@@ -66,8 +67,8 @@ class PaymentChaosTest extends PaymentTestSupport {
         }
         assertThat(processorCharges().stream().filter(c -> "SUCCEEDED".equals(c.status())).count())
                 .as("no charge exists that no attempt owns").isEqualTo(succeeded);
-        assertThat(spent(mandateId)).as("budget equals the money that moved")
+        assertThat(spentAcross(payers)).as("budget equals the money that moved")
                 .isEqualTo((long) succeeded * ONE_ITEM_TOTAL);
-        assertLedgerChainValid(user);
+        assertLedgerChainsValid(payers);
     }
 }

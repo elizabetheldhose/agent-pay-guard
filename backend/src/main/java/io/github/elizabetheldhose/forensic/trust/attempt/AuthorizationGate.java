@@ -14,9 +14,12 @@ import io.github.elizabetheldhose.forensic.trust.ledger.LedgerService;
 import io.github.elizabetheldhose.forensic.trust.mandate.MandateRepository;
 import io.github.elizabetheldhose.forensic.trust.mandate.MandateRepository.MandateRow;
 import io.github.elizabetheldhose.forensic.trust.payment.PaymentOutbox;
+import io.github.elizabetheldhose.forensic.trust.payment.UnresolvedPayments;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -40,6 +43,10 @@ import java.util.regex.Pattern;
  *   <li>IDEMPOTENCY: same key + same payload hash returns the stored decision; same key with a
  *       different payload (or another agent) answers 409.</li>
  *   <li>TIMESTAMP within 2 minutes, then NONCE never used by this agent.</li>
+ *   <li>PAYMENT_IN_PROGRESS: the user already has a payment whose money is not settled (PENDING, EXECUTING, UNKNOWN
+ *       or MANUAL_REVIEW), through any mandate or agent. Stored as a REJECTED decision. When two requests race past
+ *       this check, the partial unique index {@code uq_payment_attempt_user_unresolved} refuses the second approval;
+ *       {@link #submit} then runs that request again in a new transaction, where this check now rejects it.</li>
  *   <li>Checks 4 to 9 in {@link LimitChecks}.</li>
  *   <li>SELLER_UNVERIFIED (a seller in the cart is not verified on the platform, read from the DB at
  *       decision time), SELLER = NEW_SELLER (a seller not in this mandate's allowlist) and ASK_ABOVE send
@@ -58,6 +65,7 @@ public class AuthorizationGate {
     private static final Pattern HASH_HEX = Pattern.compile("^[0-9a-f]{64}$");
     private static final Pattern CURRENCY = Pattern.compile("^[A-Z]{3}$");
     private static final Pattern IDEMPOTENCY_KEY = Pattern.compile("^[A-Za-z0-9_-]{8,64}$");
+    private static final int RACE_RETRIES = 3;
     private static final long MAX_AMOUNT = 1_000_000_000_000L;
 
     private final AgentRequestAuth auth;
@@ -66,16 +74,21 @@ public class AuthorizationGate {
     private final LimitChecks limits;
     private final LedgerService ledger;
     private final PaymentOutbox payments;
+    private final UnresolvedPayments unresolved;
+    private final TransactionTemplate tx;
     private final Clock clock;
 
     public AuthorizationGate(AgentRequestAuth auth, AttemptRepository attempts, MandateRepository mandates,
-                             LimitChecks limits, LedgerService ledger, PaymentOutbox payments, Clock clock) {
+                             LimitChecks limits, LedgerService ledger, PaymentOutbox payments,
+                             UnresolvedPayments unresolved, PlatformTransactionManager transactions, Clock clock) {
         this.auth = auth;
         this.attempts = attempts;
         this.mandates = mandates;
         this.limits = limits;
         this.ledger = ledger;
         this.payments = payments;
+        this.unresolved = unresolved;
+        this.tx = new TransactionTemplate(transactions);
         this.clock = clock;
     }
 
@@ -106,8 +119,26 @@ public class AuthorizationGate {
                 + "timestamp=" + r.timestamp();
     }
 
-    @Transactional
+    /** Runs the whole decision in one transaction; must not be called inside another one (see the retry below). */
     public GateResult submit(String idempotencyKey, String agentIdHeader, String signature, AttemptRequest r) {
+        DataIntegrityViolationException race = null;
+        for (int run = 1; run <= RACE_RETRIES; run++) {
+            try {
+                return tx.execute(status -> submitOnce(idempotencyKey, agentIdHeader, signature, r));
+            } catch (DataIntegrityViolationException failure) {
+                if (!UnresolvedPayments.isViolation(failure)) {
+                    throw failure;
+                }
+                // Another request for this user was approved first and is still unresolved. Everything this run
+                // wrote (the attempt, the reservation) rolled back; run it again so the pre-check stores the
+                // REJECTED decision with the clear reason.
+                race = failure;
+            }
+        }
+        throw race;
+    }
+
+    private GateResult submitOnce(String idempotencyKey, String agentIdHeader, String signature, AttemptRequest r) {
         validateShape(idempotencyKey, r);
         Instant now = UtcMicros.truncate(clock.instant());
         UUID mandateId = UUID.fromString(r.mandateId());
@@ -153,6 +184,14 @@ public class AuthorizationGate {
                     Check.NONCE, "This nonce was already used; the request is a replay.", log, now);
         }
         log.pass(Check.NONCE);
+
+        // 3b. One unresolved payment per user.
+        if (unresolved.exists(agent.userId())) {
+            log.fail(Check.PAYMENT_IN_PROGRESS);
+            return decide(attemptId, agent, mandateId, null, r.amountPaise(), payloadHash, "REJECTED",
+                    Check.PAYMENT_IN_PROGRESS, UnresolvedPayments.MESSAGE, log, now);
+        }
+        log.pass(Check.PAYMENT_IN_PROGRESS);
 
         // 4-9.
         LimitChecks.Outcome outcome = limits.evaluate(new LimitChecks.Input(agent.userId(), mandateId, snapshotId,

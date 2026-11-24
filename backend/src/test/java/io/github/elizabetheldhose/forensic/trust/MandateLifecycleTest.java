@@ -155,6 +155,8 @@ class MandateLifecycleTest extends TrustTestSupport {
 
         clock.set(SUNDAY_2330_IST);
         assertDecision(decide(agent, attemptFor(mandateId, snapshot(agent))), "APPROVED", null);
+        settlePayments();   // one payment at a time: this one is paid, its reservation stays in the week it was made
+        ensureInCart(user, "carrot", 1);
         assertDecision(decide(agent, attemptFor(mandateId, snapshot(agent))), "REJECTED", "WEEKLY_LIMIT");
 
         clock.set(MONDAY_0030_IST);
@@ -207,8 +209,9 @@ class MandateLifecycleTest extends TrustTestSupport {
         addItem(user.token(), newSellerCart(), 1);
         JsonNode pending = decide(agent, attemptFor(mandateId, snapshot(agent)));
         assertDecision(pending, "NEEDS_USER", "NEW_SELLER");
-        // While it waits, the agent spends the whole week's budget elsewhere.
+        // While it waits, the agent spends the whole week's budget elsewhere, and that payment is paid.
         assertDecision(decide(agent, attemptFor(mandateId, fromTrustedSeller)), "APPROVED", null);
+        settlePayments();
 
         JsonNode approved = userPost(user, "/api/trust/attempts/" + pending.get("attemptId").asText() + "/approve", 200);
 

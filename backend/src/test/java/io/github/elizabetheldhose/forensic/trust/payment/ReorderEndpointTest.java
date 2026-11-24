@@ -3,6 +3,7 @@ package io.github.elizabetheldhose.forensic.trust.payment;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.time.Duration;
@@ -12,6 +13,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /** GET /api/me/reorder: what the "Order again" tab shows. */
 class ReorderEndpointTest extends PaymentTestSupport {
@@ -68,21 +70,32 @@ class ReorderEndpointTest extends PaymentTestSupport {
 
     @Test
     void onlyPaymentsWhoseMoneyMovedCount() throws Exception {
+        // One unresolved payment per user, so each state is reached in turn and the list is checked after every one.
         buy(agent, mandateId);
         settleAll();
+        assertThat(slugs(userGet(user, "/api/me/reorder"))).containsExactly("carrot");
 
         putInCart("beet");
-        buy(agent, mandateId); // stays PENDING: the executor is not run again
+        buy(agent, mandateId);
+        fault("DECLINE", false);
+        executor.pollOnce(); // really declined at the processor: FAILED
+        assertThat(slugs(userGet(user, "/api/me/reorder"))).as("FAILED does not count").containsExactly("carrot");
 
         putInCart("leek");
-        UUID failed = buy(agent, mandateId);
-        jdbc.update("UPDATE payment_attempt SET execution_state = 'FAILED' WHERE id = ?", failed);
-
-        putInCart("kale");
         UUID review = buy(agent, mandateId);
         jdbc.update("UPDATE payment_attempt SET execution_state = 'MANUAL_REVIEW' WHERE id = ?", review);
+        assertThat(slugs(userGet(user, "/api/me/reorder"))).as("MANUAL_REVIEW does not count")
+                .containsExactly("carrot");
 
-        assertThat(slugs(userGet(user, "/api/me/reorder"))).containsExactly("carrot");
+        // The user settles the review (a payment stuck in review would block the next one), as not paid.
+        manualResolve.enable();
+        assertThat(mockMvc.perform(post("/api/trust/payments/" + review + "/resolve").cookie(cookie(user.token()))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"result\":\"FAILED\",\"note\":\"\"}"))
+                .andReturn().getResponse().getStatus()).isEqualTo(200);
+
+        putInCart("kale");
+        buy(agent, mandateId); // stays PENDING: the executor is not run again
+        assertThat(slugs(userGet(user, "/api/me/reorder"))).as("PENDING does not count").containsExactly("carrot");
     }
 
     @Test

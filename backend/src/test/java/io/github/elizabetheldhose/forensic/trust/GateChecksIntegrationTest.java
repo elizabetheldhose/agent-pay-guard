@@ -39,7 +39,7 @@ class GateChecksIntegrationTest extends TrustTestSupport {
         assertThat(spent(mandateId)).isEqualTo(ONE_ITEM_TOTAL);
         String checks = jdbc.queryForObject(
                 "SELECT payload_json FROM ledger_entry WHERE type = 'ATTEMPT_DECIDED'", String.class);
-        for (String check : List.of("SIGNATURE", "IDEMPOTENCY", "TIMESTAMP", "NONCE", "MANDATE", "SNAPSHOT",
+        for (String check : List.of("SIGNATURE", "IDEMPOTENCY", "TIMESTAMP", "NONCE", "PAYMENT_IN_PROGRESS", "MANDATE", "SNAPSHOT",
                 "CATEGORY", "PRICE", "AVAILABILITY", "PER_ORDER_LIMIT", "WEEKLY_LIMIT", "SELLER", "ASK_ABOVE")) {
             assertThat(checks).contains("{\"check\":\"" + check + "\",\"result\":\"PASS\"}");
         }
@@ -133,6 +133,10 @@ class GateChecksIntegrationTest extends TrustTestSupport {
         Snapshot snapshot = snapshot(agent);
         assertDecision(decide(agent, attemptFor(mandateId, snapshot)), "APPROVED", null);
 
+        // While that payment is unresolved, the one-payment-at-a-time rule answers first ...
+        assertDecision(decide(agent, attemptFor(mandateId, snapshot)), "REJECTED", "PAYMENT_IN_PROGRESS");
+        // ... and once it has settled, the snapshot itself still cannot pay a second time (check 5).
+        settlePayments();
         assertDecision(decide(agent, attemptFor(mandateId, snapshot)), "REJECTED", "SNAPSHOT");
         assertThat(spent(mandateId)).isEqualTo(ONE_ITEM_TOTAL);
     }
@@ -210,8 +214,13 @@ class GateChecksIntegrationTest extends TrustTestSupport {
     void amountThatWouldExceedTheWeeklyLimitIsRejectedWithoutReserving() throws Exception {
         TestAgent weekly = registerAgent(user, "Weekly helper");
         String weeklyMandate = simpleMandate(user, weekly, ONE_ITEM_TOTAL * 2);
+        // One payment at a time: each is settled (paid) before the next is requested; its reservation stays.
         assertDecision(decide(weekly, attemptFor(weeklyMandate, snapshot(weekly))), "APPROVED", null);
+        settlePayments();
+        ensureInCart(user, "carrot", 1);
         assertDecision(decide(weekly, attemptFor(weeklyMandate, snapshot(weekly))), "APPROVED", null);
+        settlePayments();
+        ensureInCart(user, "carrot", 1);
 
         JsonNode third = decide(weekly, attemptFor(weeklyMandate, snapshot(weekly)));
 
@@ -358,6 +367,8 @@ class GateChecksIntegrationTest extends TrustTestSupport {
 
         JsonNode approved = userPost(user, "/api/trust/attempts/" + first.get("attemptId").asText() + "/approve", 200);
         assertDecision(approved, "APPROVED", null);
+        settlePayments();   // the approved payment is paid before the next request
+        cartWithOnly("beans");
 
         // Nothing about the seller was remembered: the next attempt with the same seller asks again.
         JsonNode second = decide(agent, attemptFor(mandateId, snapshot(agent)));

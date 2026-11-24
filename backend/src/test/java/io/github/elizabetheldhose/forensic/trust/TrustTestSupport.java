@@ -2,6 +2,8 @@ package io.github.elizabetheldhose.forensic.trust;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.github.elizabetheldhose.forensic.support.IntegrationTestSupport;
+import io.github.elizabetheldhose.forensic.trust.payment.PaymentExecutor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -31,6 +33,8 @@ public abstract class TrustTestSupport extends IntegrationTestSupport {
     /** Product total 10000 + delivery 3000 + handling 900 (below the free-delivery threshold). */
     protected static final long ONE_ITEM_TOTAL = 13_900;
     private static final AtomicLong PHONES = new AtomicLong(9_876_500_000L);
+
+    @Autowired protected PaymentExecutor executor;
 
     protected record TestAgent(UUID id, KeyPair keys) {
         public String sign(String message) throws Exception {
@@ -261,6 +265,31 @@ public abstract class TrustTestSupport extends IntegrationTestSupport {
     protected long spent(String mandateId) {
         return jdbc.queryForList("SELECT spent_paise FROM mandate_period WHERE mandate_id = ?::uuid", Long.class,
                 mandateId).stream().mapToLong(Long::longValue).sum();
+    }
+
+    /**
+     * Pays every PENDING payment through the real executor and the fake processor, so the user's earlier payment is
+     * SUCCEEDED (not unresolved) before the next one is requested. Never edits a payment row.
+     */
+    protected void settlePayments() {
+        for (int round = 0; round < 20; round++) {
+            executor.pollOnce();
+            if (jdbc.queryForObject("SELECT count(*) FROM payment_outbox WHERE status = 'PENDING'", Long.class) == 0) {
+                return;
+            }
+        }
+        throw new AssertionError("payments did not settle");
+    }
+
+    /** Makes sure the user's cart holds at least {@code quantity} of the product (a paid order may have cleared it). */
+    protected void ensureInCart(User who, String slug, int quantity) throws Exception {
+        int have = jdbc.queryForList("""
+                        SELECT ci.quantity FROM cart_item ci JOIN cart c ON c.id = ci.cart_id
+                        JOIN product p ON p.id = ci.product_id WHERE c.user_id = ? AND p.slug = ?
+                        """, Integer.class, who.id(), slug).stream().findFirst().orElse(0);
+        if (have < quantity) {
+            addItem(who.token(), slug, quantity - have);
+        }
     }
 
     protected long attemptCount() {

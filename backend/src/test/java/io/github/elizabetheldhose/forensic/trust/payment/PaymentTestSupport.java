@@ -21,7 +21,6 @@ import static org.assertj.core.api.Assertions.assertThat;
  * (1 s in tests), so a timeout fault costs about a second.
  */
 public abstract class PaymentTestSupport extends TrustTestSupport {
-    @Autowired protected PaymentExecutor executor;
     @Autowired protected PaymentClaimService claims;
     @Autowired protected PaymentResultService results;
 
@@ -36,6 +35,56 @@ public abstract class PaymentTestSupport extends TrustTestSupport {
         agent = registerAgent(user, "Grocery helper");
         mandateId = simpleMandate(user, agent, weekly);
         addItem(user.token(), "carrot", 1);
+    }
+
+    /** One user with their own agent, mandate and a carrot in the cart: a payment of theirs never meets another user's. */
+    protected record Payer(User user, TestAgent agent, String mandateId) {}
+
+    /** More than one payment can only be in flight at once if they belong to different users. */
+    protected Payer newPayer() throws Exception {
+        // Fifty sign-ins from one test client would hit the per-IP code limit (OtpIntegrationTest owns that rule).
+        var ipBuckets = redis.keys("otp:ip:*");
+        if (ipBuckets != null && !ipBuckets.isEmpty()) {
+            redis.delete(ipBuckets);
+        }
+        User who = newUser();
+        TestAgent helper = registerAgent(who, "Grocery helper");
+        String mandate = simpleMandate(who, helper, 5_000_000);
+        addItem(who.token(), "carrot", 1);
+        return new Payer(who, helper, mandate);
+    }
+
+    protected List<Payer> payers(int count) throws Exception {
+        List<Payer> out = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            out.add(newPayer());
+        }
+        return out;
+    }
+
+    protected UUID approvedAttempt(Payer payer) throws Exception {
+        JsonNode decision = decide(payer.agent(), attemptFor(payer.mandateId(), snapshot(payer.agent())));
+        assertDecision(decision, "APPROVED", null);
+        return UUID.fromString(decision.get("attemptId").asText());
+    }
+
+    /** One APPROVED (PENDING) payment for each of {@code count} different users. */
+    protected List<UUID> approvedAttemptsOfDifferentUsers(List<Payer> payers) throws Exception {
+        List<UUID> ids = new ArrayList<>();
+        for (Payer payer : payers) {
+            ids.add(approvedAttempt(payer));
+        }
+        return ids;
+    }
+
+    protected long spentAcross(List<Payer> payers) {
+        return payers.stream().mapToLong(p -> spent(p.mandateId())).sum();
+    }
+
+    protected void assertLedgerChainsValid(List<Payer> payers) throws Exception {
+        for (Payer payer : payers) {
+            assertLedgerChainValid(payer.user());
+        }
     }
 
     /** Pins the clock at its current value, so a test controls time exactly. */
@@ -64,6 +113,18 @@ public abstract class PaymentTestSupport extends TrustTestSupport {
             ids.add(approvedAttempt());
         }
         return ids;
+    }
+
+    /** The real route to MANUAL_REVIEW: eight unresolved rounds against a processor that only answers 500. */
+    protected void driveToManualReview(UUID attempt) throws Exception {
+        freezeClock();
+        fault("ERROR_500_NO_CHARGE", true);
+        for (int round = 1; round <= 8; round++) {
+            executor.pollOnce();
+            advance(Duration.ofSeconds(61));
+        }
+        clearFault();
+        assertThat(executionState(attempt)).isEqualTo("MANUAL_REVIEW");
     }
 
     // ---- What the database says ------------------------------------------------------------

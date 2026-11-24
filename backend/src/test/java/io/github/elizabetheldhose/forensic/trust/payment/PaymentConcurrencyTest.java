@@ -16,7 +16,7 @@ import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Several executors polling at once never take the same payment twice. */
+/** Several executors polling at once never take the same payment twice (one payment per user: see UnresolvedPaymentGateTest). */
 class PaymentConcurrencyTest extends PaymentTestSupport {
 
     @BeforeEach
@@ -26,7 +26,7 @@ class PaymentConcurrencyTest extends PaymentTestSupport {
 
     @Test
     void twoPollersClaimingInParallelNeverClaimTheSameRow() throws Exception {
-        List<UUID> attempts = approvedAttempts(30);
+        List<UUID> attempts = approvedAttemptsOfDifferentUsers(payers(30));
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch go = new CountDownLatch(1);
@@ -66,7 +66,8 @@ class PaymentConcurrencyTest extends PaymentTestSupport {
 
     @Test
     void twoExecutorsRunningTogetherChargeEveryPaymentExactlyOnce() throws Exception {
-        List<UUID> attempts = approvedAttempts(24);
+        List<Payer> payers = payers(24);
+        List<UUID> attempts = approvedAttemptsOfDifferentUsers(payers);
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch go = new CountDownLatch(1);
@@ -93,7 +94,7 @@ class PaymentConcurrencyTest extends PaymentTestSupport {
             assertThat(chargesFor(attempt).getFirst().requestCount()).as("sent exactly once").isEqualTo(1);
         }
         assertThat(processorCharges()).hasSize(24);
-        assertThat(spent(mandateId)).isEqualTo(24 * ONE_ITEM_TOTAL);
-        assertLedgerChainValid(user);
+        assertThat(spentAcross(payers)).isEqualTo(24 * ONE_ITEM_TOTAL);
+        assertLedgerChainsValid(payers);
     }
 }

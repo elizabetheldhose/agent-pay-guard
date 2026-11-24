@@ -57,8 +57,10 @@ class PaymentRetryLimitsTest extends PaymentTestSupport {
 
     @Test
     void theCircuitBreakerPausesNewChargesButNotStatusQueriesAndThenCloses() throws Exception {
-        // Six payments whose charges succeed at the processor but whose answers are 500s.
-        List<UUID> unknown = approvedAttempts(6);
+        // Six payments (six users: one unresolved payment each) whose charges succeed at the processor but whose
+        // answers are 500s.
+        List<Payer> sixPayers = payers(6);
+        List<UUID> unknown = approvedAttemptsOfDifferentUsers(sixPayers);
         freezeClock();
         fault("ERROR_500_AFTER_CHARGE", true);
 
@@ -69,8 +71,9 @@ class PaymentRetryLimitsTest extends PaymentTestSupport {
         }
         assertThat(circuitBreaker.chargesAllowed()).as("5 consecutive 5xx opened the breaker").isFalse();
 
-        // A new payment arrives while the breaker is open.
-        UUID fresh = approvedAttempt();
+        // A new payment (another user's) arrives while the breaker is open.
+        Payer freshPayer = newPayer();
+        UUID fresh = approvedAttempt(freshPayer);
         advance(Duration.ofSeconds(2)); // the status queries are due; the breaker pause (30 s) is not over
         executor.pollOnce();
 
@@ -89,13 +92,14 @@ class PaymentRetryLimitsTest extends PaymentTestSupport {
 
         assertThat(executionState(fresh)).isEqualTo("SUCCEEDED");
         assertThat(processorCharges()).hasSize(7);
-        assertThat(spent(mandateId)).isEqualTo(7 * ONE_ITEM_TOTAL);
-        assertLedgerChainValid(user);
+        assertThat(spentAcross(sixPayers) + spent(freshPayer.mandateId())).isEqualTo(7 * ONE_ITEM_TOTAL);
+        assertLedgerChainsValid(sixPayers);
+        assertLedgerChainValid(freshPayer.user());
     }
 
     @Test
     void aBlockedResendIsDeferredWithoutCountingATry() throws Exception {
-        List<UUID> attempts = approvedAttempts(6);
+        List<UUID> attempts = approvedAttemptsOfDifferentUsers(payers(6)); // six users: one unresolved payment each
         freezeClock();
         fault("ERROR_500_NO_CHARGE", true);
         executor.pollOnce(); // all six: 500 without a charge, breaker opens

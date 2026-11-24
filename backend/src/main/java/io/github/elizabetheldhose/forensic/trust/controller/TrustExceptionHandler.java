@@ -2,6 +2,7 @@ package io.github.elizabetheldhose.forensic.trust.controller;
 
 import io.github.elizabetheldhose.forensic.auth.service.NotSignedInException;
 import io.github.elizabetheldhose.forensic.trust.TrustProblem;
+import io.github.elizabetheldhose.forensic.trust.payment.UnresolvedPayments;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
@@ -53,6 +54,11 @@ public class TrustExceptionHandler {
     /** A race tripped a constraint (e.g. the approved-snapshot backstop). Safe to retry. */
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ProblemDetail> writeRace(DataIntegrityViolationException exception) {
+        if (UnresolvedPayments.isViolation(exception)) {
+            ResponseEntity<ProblemDetail> response = problem(HttpStatus.CONFLICT, "Conflict", UnresolvedPayments.MESSAGE);
+            response.getBody().setProperty("code", UnresolvedPayments.CODE);
+            return response;
+        }
         log.warn("Trust write rejected by the database: {}",
                 exception.getMostSpecificCause().getClass().getSimpleName());
         return problem(HttpStatus.CONFLICT, "Please try again", "Something changed while this was saved. Try again.");

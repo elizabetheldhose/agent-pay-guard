@@ -9,6 +9,7 @@ import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.PendingAttemptDto
 import io.github.elizabetheldhose.forensic.trust.ledger.LedgerService;
 import io.github.elizabetheldhose.forensic.trust.mandate.MandateRepository;
 import io.github.elizabetheldhose.forensic.trust.payment.PaymentOutbox;
+import io.github.elizabetheldhose.forensic.trust.payment.UnresolvedPayments;
 import io.github.elizabetheldhose.forensic.trust.snapshot.SnapshotRepository;
 import io.github.elizabetheldhose.forensic.trust.snapshot.SnapshotService;
 import org.springframework.stereotype.Service;
@@ -36,11 +37,12 @@ public class AttemptApprovalService {
     private final AuthorizationGate gate;
     private final LedgerService ledger;
     private final PaymentOutbox payments;
+    private final UnresolvedPayments unresolved;
     private final Clock clock;
 
     public AttemptApprovalService(AttemptRepository attempts, SnapshotRepository snapshots, MandateRepository mandates,
                                   LimitChecks limits, AuthorizationGate gate, LedgerService ledger,
-                                  PaymentOutbox payments, Clock clock) {
+                                  PaymentOutbox payments, UnresolvedPayments unresolved, Clock clock) {
         this.attempts = attempts;
         this.snapshots = snapshots;
         this.mandates = mandates;
@@ -48,6 +50,7 @@ public class AttemptApprovalService {
         this.gate = gate;
         this.ledger = ledger;
         this.payments = payments;
+        this.unresolved = unresolved;
         this.clock = clock;
     }
 
@@ -99,6 +102,12 @@ public class AttemptApprovalService {
     public AttemptResponse approve(long userId, UUID attemptId) {
         Instant now = UtcMicros.truncate(clock.instant());
         AttemptRow attempt = lockPending(userId, attemptId);
+        // Approving starts a payment, so the one-unresolved-payment rule applies. The attempt stays NEEDS_USER (and
+        // can still be approved after the other payment settles, or expire). The partial unique index backs this
+        // up if two approvals race; TrustExceptionHandler turns that into the same 409.
+        if (unresolved.exists(userId)) {
+            throw TrustProblem.conflict(UnresolvedPayments.CODE, UnresolvedPayments.MESSAGE);
+        }
         CheckLog log = new CheckLog();
         // Re-checks 4 to 9 against CURRENT state: the mandate is still ACTIVE and unexpired, the agent key
         // is still ACTIVE, and price, availability and limits still hold (the weekly limit is judged

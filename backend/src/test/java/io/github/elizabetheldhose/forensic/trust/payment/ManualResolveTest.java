@@ -5,7 +5,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.MvcResult;
 
-import java.time.Duration;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -20,17 +19,9 @@ class ManualResolveTest extends PaymentTestSupport {
         setUpUserAndMandate(5_000_000);
     }
 
-    /** The real route to MANUAL_REVIEW: eight unresolved rounds against a processor that only answers 500. */
     private UUID manualReviewPayment() throws Exception {
         UUID attempt = approvedAttempt();
-        freezeClock();
-        fault("ERROR_500_NO_CHARGE", true);
-        for (int round = 1; round <= 8; round++) {
-            executor.pollOnce();
-            advance(Duration.ofSeconds(61));
-        }
-        clearFault();
-        assertThat(executionState(attempt)).isEqualTo("MANUAL_REVIEW");
+        driveToManualReview(attempt);
         return attempt;
     }
 

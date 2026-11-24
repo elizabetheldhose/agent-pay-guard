@@ -13,6 +13,8 @@ public enum Check {
     IDEMPOTENCY("IDEMPOTENCY_CONFLICT"),
     TIMESTAMP("STALE_TIMESTAMP"),
     NONCE("NONCE_REUSED"),
+    /** The user already has a payment whose money is not settled (PENDING, EXECUTING, UNKNOWN or MANUAL_REVIEW). */
+    PAYMENT_IN_PROGRESS("PAYMENT_IN_PROGRESS"),
     MANDATE("MANDATE"),
     SNAPSHOT("SNAPSHOT"),
     CATEGORY("CATEGORY"),

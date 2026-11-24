@@ -110,14 +110,14 @@ class PaymentRecoveryTest extends PaymentTestSupport {
         executor.pollOnce();
         assertThat(executionState(first)).isEqualTo("UNKNOWN");
 
-        // The calendar moves to the next IST week. A second payment reserves budget in THAT week.
+        // The calendar moves to the next IST week. While the first payment is unresolved the user cannot be approved
+        // for another one, so budget that is already reserved in the new week is put there directly (a fixture row):
+        // a decline that wrongly released into the CURRENT week would take it below what it holds.
         Instant nextWeekMonday = advance(Duration.ofDays(5));
         LocalDate secondWeek = IstWeek.periodStart(nextWeekMonday);
         assertThat(secondWeek).isAfter(firstWeek);
-        UUID second = decideAndGetId(other, mandate);
-        // Keep the second payment out of this poll so the decline below is meant for the first one.
-        jdbc.update("UPDATE payment_outbox SET next_run_at = next_run_at + interval '1 day' WHERE attempt_id = ?", second);
-        assertThat(spentIn(mandate, secondWeek)).isEqualTo(ONE_ITEM_TOTAL);
+        jdbc.update("INSERT INTO mandate_period (mandate_id, period_start, spent_paise) VALUES (?::uuid, ?, ?)",
+                mandate, secondWeek, ONE_ITEM_TOTAL);
 
         fault("DECLINE", false);
         advance(Duration.ofSeconds(2));
@@ -126,7 +126,6 @@ class PaymentRecoveryTest extends PaymentTestSupport {
         assertThat(executionState(first)).isEqualTo("FAILED");
         assertThat(spentIn(mandate, firstWeek)).as("returned to the week it was reserved in").isZero();
         assertThat(spentIn(mandate, secondWeek)).as("the current week is untouched").isEqualTo(ONE_ITEM_TOTAL);
-        assertThat(executionState(second)).isEqualTo("PENDING");
         assertLedgerChainValid(user);
     }
 
