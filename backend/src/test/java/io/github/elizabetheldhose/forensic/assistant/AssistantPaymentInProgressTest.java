@@ -40,5 +40,7 @@ class AssistantPaymentInProgressTest extends AssistantTestSupport {
         JsonNode started = startTask(user, script(intent("SPECIFIC_ITEMS", "[{\"name\":\"carrot\",\"quantity\":1}]",
                 "[\"vegetables\"]", 100_000), call("finish", "{\"summary\":\"done\"}")));
         assertThat(started.get("id").asText()).isNotBlank();
+        // Let it finish, so no task thread is still working when the next test resets the database.
+        assertThat(await(started.get("id").asText(), "DONE")).isEqualTo("DONE");
     }
 }

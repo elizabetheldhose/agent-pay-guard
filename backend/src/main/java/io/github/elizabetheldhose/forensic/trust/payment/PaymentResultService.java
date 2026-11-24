@@ -30,14 +30,16 @@ public class PaymentResultService {
     private final PaymentRepository payments;
     private final MandateRepository mandates;
     private final PaymentLedger ledger;
+    private final PaymentCartClearer cartClearer;
     private final PaymentProperties properties;
     private final Clock clock;
 
     public PaymentResultService(PaymentRepository payments, MandateRepository mandates, PaymentLedger ledger,
-                                PaymentProperties properties, Clock clock) {
+                                PaymentCartClearer cartClearer, PaymentProperties properties, Clock clock) {
         this.payments = payments;
         this.mandates = mandates;
         this.ledger = ledger;
+        this.cartClearer = cartClearer;
         this.properties = properties;
         this.clock = clock;
     }
@@ -62,13 +64,14 @@ public class PaymentResultService {
 
         switch (resolution.kind()) {
             case SUCCEEDED -> {
-                payments.finish(row.attemptId(), "SUCCEEDED", now, null);
+                Map<String, Object> cleared = settleSucceeded(row, now);
                 if (wasUnknown) {
                     ledger.append("PAYMENT_RECONCILED", row, from, "SUCCEEDED",
                             Map.of("result", "SUCCEEDED", "via", via, "releasedPaise", 0L));
                 } else {
                     ledger.append("PAYMENT_SUCCEEDED", row, from, "SUCCEEDED", Map.of("via", via));
                 }
+                ledger.cartCleared(row, cleared);
             }
             case DECLINED -> {
                 payments.finish(row.attemptId(), "FAILED", now, "declined by the processor");
@@ -119,8 +122,9 @@ public class PaymentResultService {
         resolved.put("note", note == null ? "" : note);
         resolved.put("releasedPaise", succeeded ? 0L : row.amountPaise());
         // Lock order: attempt+outbox (locked above) -> mandate_period -> ledger head, so the release comes first.
+        Map<String, Object> cleared = null;
         if (succeeded) {
-            payments.finish(row.attemptId(), "SUCCEEDED", now, null);
+            cleared = settleSucceeded(row, now);
         } else {
             payments.finish(row.attemptId(), "FAILED", now, "resolved manually: not paid");
             mandates.release(row.mandateId(), row.reservedPeriodStart(), row.amountPaise());
@@ -128,10 +132,23 @@ public class PaymentResultService {
         ledger.append("PAYMENT_MANUAL_RESOLVED", row, "MANUAL_REVIEW", result, resolved);
         if (succeeded) {
             ledger.append("PAYMENT_SUCCEEDED", row, "MANUAL_REVIEW", "SUCCEEDED", Map.of("via", "MANUAL"));
+            ledger.cartCleared(row, cleared);
         } else {
             ledger.append("PAYMENT_FAILED", row, "MANUAL_REVIEW", "FAILED",
                     Map.of("via", "MANUAL", "releasedPaise", row.amountPaise()));
         }
+    }
+
+    /**
+     * The one way a payment becomes SUCCEEDED (a processor answer, a status query or a person's decision): the state
+     * changes and the paid lines leave the cart in the same transaction. FAILED, DECLINED and CANCELLED never touch
+     * the cart, so the user can try again.
+     *
+     * @return the PAYMENT_CART_CLEARED ledger payload; the caller appends it after its own entries
+     */
+    private Map<String, Object> settleSucceeded(PaymentRow row, Instant now) {
+        payments.finish(row.attemptId(), "SUCCEEDED", now, null);
+        return cartClearer.clear(row, now);
     }
 
     private void unresolved(PaymentRow row, PaymentResolution resolution, String from, Instant now) {

@@ -95,7 +95,7 @@ class PaymentUnitTest {
                 "limely.payments.processor.base-url", "https://p.example/v1",
                 "limely.payments.executor.backoff-base", "2s",
                 "limely.payments.executor.backoff-cap", "20s"));
-        PaymentResultService results = new PaymentResultService(null, null, null, properties, clock);
+        PaymentResultService results = new PaymentResultService(null, null, null, null, properties, clock);
 
         assertThat(results.backoff(1)).isEqualTo(Duration.ofSeconds(2));
         assertThat(results.backoff(2)).isEqualTo(Duration.ofSeconds(4));

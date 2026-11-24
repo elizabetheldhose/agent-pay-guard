@@ -281,6 +281,13 @@ public abstract class TrustTestSupport extends IntegrationTestSupport {
         throw new AssertionError("payments did not settle");
     }
 
+    protected int cartQty(User who, String slug) {
+        return jdbc.queryForList("""
+                        SELECT ci.quantity FROM cart_item ci JOIN cart c ON c.id = ci.cart_id
+                        JOIN product p ON p.id = ci.product_id WHERE c.user_id = ? AND p.slug = ?
+                        """, Integer.class, who.id(), slug).stream().findFirst().orElse(0);
+    }
+
     /** Makes sure the user's cart holds at least {@code quantity} of the product (a paid order may have cleared it). */
     protected void ensureInCart(User who, String slug, int quantity) throws Exception {
         int have = jdbc.queryForList("""

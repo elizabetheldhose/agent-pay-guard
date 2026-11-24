@@ -251,6 +251,17 @@ public class CartRepository {
                 new MapSqlParameterSource("cartId", cartId).addValue("productId", productId)) == 1;
     }
 
+    /** product id to quantity for every line of the cart, locking the lines until commit. The caller holds the cart row. */
+    public java.util.Map<Long, Integer> lockLineQuantities(long cartId) {
+        java.util.Map<Long, Integer> quantities = new java.util.LinkedHashMap<>();
+        jdbc.query("SELECT product_id, quantity FROM cart_item WHERE cart_id = :cartId ORDER BY product_id FOR UPDATE",
+                new MapSqlParameterSource("cartId", cartId),
+                rs -> {
+                    quantities.put(rs.getLong("product_id"), rs.getInt("quantity"));
+                });
+        return quantities;
+    }
+
     public List<LineRow> findLines(long cartId) {
         return jdbc.query("""
                         SELECT p.slug, p.name, p.unit_label, p.image_url, p.price_paise, p.mrp_paise,

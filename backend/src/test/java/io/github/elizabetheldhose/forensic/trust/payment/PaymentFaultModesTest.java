@@ -35,7 +35,7 @@ class PaymentFaultModesTest extends PaymentTestSupport {
         assertThat(chargesFor(attempt).getFirst().status()).isEqualTo("SUCCEEDED");
         assertThat(chargesFor(attempt).getFirst().requestCount()).isEqualTo(1);
         assertThat(spent(mandateId)).as("the reservation becomes the spend").isEqualTo(ONE_ITEM_TOTAL);
-        assertThat(paymentLedger(user)).containsExactly("PAYMENT_EXECUTING", "PAYMENT_SUCCEEDED");
+        assertThat(paymentLedger(user)).containsExactly("PAYMENT_EXECUTING", "PAYMENT_SUCCEEDED", "PAYMENT_CART_CLEARED");
         assertLedgerChainValid(user);
 
         assertThat(executor.pollOnce()).as("nothing is left to do").isZero();
@@ -76,7 +76,8 @@ class PaymentFaultModesTest extends PaymentTestSupport {
         assertThat(chargesFor(attempt).getFirst().requestCount()).as("the first request never reached the store")
                 .isEqualTo(1);
         assertThat(spent(mandateId)).isEqualTo(ONE_ITEM_TOTAL);
-        assertThat(paymentLedger(user)).containsExactly("PAYMENT_EXECUTING", "PAYMENT_UNKNOWN", "PAYMENT_RECONCILED");
+        assertThat(paymentLedger(user)).containsExactly("PAYMENT_EXECUTING", "PAYMENT_UNKNOWN", "PAYMENT_RECONCILED",
+                "PAYMENT_CART_CLEARED");
         assertLedgerChainValid(user);
     }
 
@@ -96,7 +97,8 @@ class PaymentFaultModesTest extends PaymentTestSupport {
         assertThat(chargesFor(attempt)).hasSize(1);
         assertThat(chargesFor(attempt).getFirst().requestCount()).as("found by query, never re-sent").isEqualTo(1);
         assertThat(spent(mandateId)).isEqualTo(ONE_ITEM_TOTAL);
-        assertThat(paymentLedger(user)).containsExactly("PAYMENT_EXECUTING", "PAYMENT_UNKNOWN", "PAYMENT_RECONCILED");
+        assertThat(paymentLedger(user)).containsExactly("PAYMENT_EXECUTING", "PAYMENT_UNKNOWN", "PAYMENT_RECONCILED",
+                "PAYMENT_CART_CLEARED");
     }
 
     @Test
@@ -157,6 +159,7 @@ class PaymentFaultModesTest extends PaymentTestSupport {
         assertThat(spent(mandateId)).isZero();
         assertThat(succeededChargesFor(attempt)).isZero();
         assertThat(paymentLedger(user)).containsExactly("PAYMENT_EXECUTING", "PAYMENT_UNKNOWN", "PAYMENT_RECONCILED");
+        assertThat(cartQty(user, "carrot")).as("not paid, so the cart is kept").isEqualTo(1);
         assertLedgerChainValid(user);
     }
 

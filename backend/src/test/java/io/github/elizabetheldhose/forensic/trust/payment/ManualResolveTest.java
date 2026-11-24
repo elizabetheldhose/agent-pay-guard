@@ -45,8 +45,9 @@ class ManualResolveTest extends PaymentTestSupport {
         assertThat(executionState(attempt)).isEqualTo("SUCCEEDED");
         assertThat(outboxStatus(attempt)).isEqualTo("DONE");
         assertThat(spent(mandateId)).as("the money moved, so the reservation stays").isEqualTo(ONE_ITEM_TOTAL);
-        assertThat(paymentLedger(user).stream().skip(paymentLedger(user).size() - 2))
-                .containsExactly("PAYMENT_MANUAL_RESOLVED", "PAYMENT_SUCCEEDED");
+        assertThat(paymentLedger(user).stream().skip(paymentLedger(user).size() - 3))
+                .containsExactly("PAYMENT_MANUAL_RESOLVED", "PAYMENT_SUCCEEDED", "PAYMENT_CART_CLEARED");
+        assertThat(cartQty(user, "carrot")).as("the paid carrot left the cart").isZero();
         String payload = jdbc.queryForObject(
                 "SELECT payload_json FROM ledger_entry WHERE user_id = ? AND type = 'PAYMENT_MANUAL_RESOLVED'",
                 String.class, user.id());
@@ -70,6 +71,8 @@ class ManualResolveTest extends PaymentTestSupport {
         assertThat(spent(mandateId)).as("not paid, so the budget is returned").isZero();
         assertThat(paymentLedger(user).stream().skip(paymentLedger(user).size() - 2))
                 .containsExactly("PAYMENT_MANUAL_RESOLVED", "PAYMENT_FAILED");
+        assertThat(paymentLedger(user)).doesNotContain("PAYMENT_CART_CLEARED");
+        assertThat(cartQty(user, "carrot")).as("not paid, so the cart is kept").isEqualTo(1);
         assertLedgerChainValid(user);
     }
 

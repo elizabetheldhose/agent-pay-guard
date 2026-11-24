@@ -49,7 +49,7 @@ class AssistantSharedAllowanceTest extends AssistantTestSupport {
                 .get("id").asText();
 
         assertThat(await(id, "DONE")).isEqualTo("DONE");
-        assertThat(cartQuantity(user, "whole-milk")).isEqualTo(2);   // 1 left in the cart by the first order + 1 added
+        assertThat(cartQuantity(user, "whole-milk")).isEqualTo(1);   // the first order was paid and took its milk out; 1 added now
         assertThat(cartQuantity(user, "whole-wheat-bread")).isEqualTo(1);
         assertThat(events(id, "PENDING_ADDITION")).isEmpty();
 
@@ -73,7 +73,7 @@ class AssistantSharedAllowanceTest extends AssistantTestSupport {
                 add("whole-milk", 1), call("finish", "{\"summary\":\"done\"}"))).get("id").asText();
 
         assertThat(await(id, "DONE")).isEqualTo("DONE");
-        assertThat(cartQuantity(user, "whole-milk")).isEqualTo(2);   // baseline 1 (not cleared by the order) + 1 added
+        assertThat(cartQuantity(user, "whole-milk")).isEqualTo(1);   // baseline 0 (the paid order cleared its milk) + 1 added
         assertThat(events(id, "PENDING_ADDITION")).isEmpty();
         assertThat(taskStarted(user).get("droppedSlugs")).isEmpty();
     }

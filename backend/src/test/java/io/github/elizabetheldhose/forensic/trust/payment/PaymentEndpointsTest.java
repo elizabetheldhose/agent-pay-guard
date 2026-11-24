@@ -23,6 +23,7 @@ class PaymentEndpointsTest extends PaymentTestSupport {
     void theUserSeesRecentPaymentsWithTheirExecutionStateNewestFirst() throws Exception {
         UUID paid = approvedAttempt();
         executor.pollOnce();
+        ensureInCart(user, "carrot", 1);   // the paid order took the carrot out of the cart
         UUID waiting = approvedAttempt();
 
         JsonNode payments = userGet(user, "/api/trust/payments");

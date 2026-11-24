@@ -47,7 +47,8 @@ class PaymentRecoveryTest extends PaymentTestSupport {
         assertThat(chargesFor(attempt).getFirst().requestCount()).as("never re-sent").isEqualTo(1);
         assertThat(spent(mandateId)).isEqualTo(ONE_ITEM_TOTAL);
         assertThat(outboxStatus(attempt)).isEqualTo("DONE");
-        assertThat(paymentLedger(user)).containsExactly("PAYMENT_EXECUTING", "PAYMENT_UNKNOWN", "PAYMENT_RECONCILED");
+        assertThat(paymentLedger(user)).containsExactly("PAYMENT_EXECUTING", "PAYMENT_UNKNOWN", "PAYMENT_RECONCILED",
+                "PAYMENT_CART_CLEARED");
         assertLedgerChainValid(user);
     }
 
