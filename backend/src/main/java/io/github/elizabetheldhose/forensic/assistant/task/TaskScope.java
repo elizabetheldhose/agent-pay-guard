@@ -28,6 +28,15 @@ public record TaskScope(Mode mode, List<RequestedItem> requestedItems, List<Stri
         }
     }
 
+    /** A slug the model supplied that was not in the trusted data, kept for the ledger. The slug is model output. */
+    public record DroppedSlug(String name, String slug) {}
+
+    /** A validated scope plus the model-supplied slugs that were dropped from it. */
+    public record Validated(TaskScope scope, List<DroppedSlug> droppedSlugs) {}
+
+    /** What the ledger records for a dropped slug that is not a well-formed slug. */
+    public static final String MALFORMED = "[malformed]";
+
     public static class Invalid extends RuntimeException {
         public Invalid(String message) {
             super(message);
@@ -38,8 +47,13 @@ public record TaskScope(Mode mode, List<RequestedItem> requestedItems, List<Stri
     private static final Set<String> KEYS = Set.of("mode", "requestedItems", "allowedCategories", "maxTotalPaise");
     private static final Set<String> ITEM_KEYS = Set.of("name", "slug", "quantity");
 
-    /** Strict validation of the model's output; anything unexpected is invalid and fails the task. */
-    public static TaskScope validate(JsonNode raw, Limits limits) {
+    /**
+     * Strict validation of the model's output; anything unexpected is invalid and fails the task.
+     * A requested item keeps its slug only if it is in {@code trustedSlugs} (the slugs that were sent to the
+     * model as trusted data). Any other slug is dropped (set to null, so name matching applies) and reported;
+     * that never fails the task.
+     */
+    public static Validated validate(JsonNode raw, Limits limits, Set<String> trustedSlugs) {
         if (raw == null || !raw.isObject()) {
             throw new Invalid("The scope is not a JSON object.");
         }
@@ -57,6 +71,7 @@ public record TaskScope(Mode mode, List<RequestedItem> requestedItems, List<Stri
         }
 
         List<RequestedItem> items = new ArrayList<>();
+        List<DroppedSlug> dropped = new ArrayList<>();
         JsonNode requested = raw.path("requestedItems");
         if (!requested.isArray() || requested.size() > 20) {
             throw new Invalid("requestedItems must be a list of at most 20 items.");
@@ -71,12 +86,20 @@ public record TaskScope(Mode mode, List<RequestedItem> requestedItems, List<Stri
                 }
             }
             String name = item.path("name").isTextual() ? item.get("name").asText().strip() : "";
-            String slug = item.path("slug").isTextual() ? item.get("slug").asText() : null;
             if (name.isEmpty() || name.length() > 80) {
                 throw new Invalid("Each requested item needs a name of 1 to 80 characters.");
             }
-            if (slug != null && !SLUG.matcher(slug).matches()) {
-                throw new Invalid("A requested item slug is malformed.");
+            JsonNode slugNode = item.get("slug");
+            String slug = null;
+            if (slugNode != null && !slugNode.isNull()) {
+                String text = slugNode.isTextual() ? slugNode.asText() : null;
+                if (text != null && trustedSlugs.contains(text)) {
+                    slug = text;
+                } else {
+                    // Model output: only a well-formed slug is recorded as is.
+                    boolean wellFormed = text != null && SLUG.matcher(text).matches();
+                    dropped.add(new DroppedSlug(name, wellFormed ? text : MALFORMED));
+                }
             }
             int quantity = 1;
             if (item.has("quantity")) {
@@ -111,6 +134,7 @@ public record TaskScope(Mode mode, List<RequestedItem> requestedItems, List<Stri
         if (max.asLong() > limits.maxTotalAllowed()) {
             throw new Invalid("maxTotalPaise is more than you have left to spend under your limits.");
         }
-        return new TaskScope(mode, List.copyOf(items), List.copyOf(allowed), max.asLong());
+        return new Validated(new TaskScope(mode, List.copyOf(items), List.copyOf(allowed), max.asLong()),
+                List.copyOf(dropped));
     }
 }

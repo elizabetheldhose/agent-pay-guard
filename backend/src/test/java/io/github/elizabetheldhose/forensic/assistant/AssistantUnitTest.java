@@ -8,6 +8,7 @@ import io.github.elizabetheldhose.forensic.assistant.tools.ToolSchemas;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -63,16 +64,56 @@ class AssistantUnitTest {
         TaskScope.Limits limits = new TaskScope.Limits(List.of("fruits", "dairy-eggs"), 50_000, 30_000);
         TaskScope ok = TaskScope.validate(json.readTree("""
                 {"mode":"SPECIFIC_ITEMS","requestedItems":[{"name":"milk","quantity":2}],
-                 "allowedCategories":["dairy-eggs"],"maxTotalPaise":30000}"""), limits);
+                 "allowedCategories":["dairy-eggs"],"maxTotalPaise":30000}"""), limits, Set.of()).scope();
         assertThat(ok.maxTotalPaise()).isEqualTo(30_000);
         assertThat(ok.requestedItems().getFirst().quantity()).isEqualTo(2);
         // The most a task may spend is the lesser of what is left this week and the per-order limit.
         assertThatThrownBy(() -> TaskScope.validate(json.readTree("""
-                {"mode":"RESTOCK_USUAL","requestedItems":[],"allowedCategories":["fruits"],"maxTotalPaise":30001}"""), limits))
+                {"mode":"RESTOCK_USUAL","requestedItems":[],"allowedCategories":["fruits"],"maxTotalPaise":30001}"""), limits, Set.of()))
                 .isInstanceOf(TaskScope.Invalid.class);
         assertThatThrownBy(() -> TaskScope.validate(json.readTree("""
-                {"mode":"RESTOCK_USUAL","requestedItems":[],"allowedCategories":["fruits","household"],"maxTotalPaise":100}"""), limits))
+                {"mode":"RESTOCK_USUAL","requestedItems":[],"allowedCategories":["fruits","household"],"maxTotalPaise":100}"""), limits, Set.of()))
                 .isInstanceOf(TaskScope.Invalid.class);
-        assertThatThrownBy(() -> TaskScope.validate(json.readTree("\"nope\""), limits)).isInstanceOf(TaskScope.Invalid.class);
+        assertThatThrownBy(() -> TaskScope.validate(json.readTree("\"nope\""), limits, Set.of())).isInstanceOf(TaskScope.Invalid.class);
+    }
+
+    @Test
+    void onlySlugsFromTrustedDataSurviveAndDroppedOnesAreRecordedSafely() throws Exception {
+        TaskScope.Limits limits = new TaskScope.Limits(List.of("dairy-eggs"), 50_000, 30_000);
+        String longSlug = "a".repeat(121);
+        String exactly120 = "b".repeat(120);
+        TaskScope.Validated v = TaskScope.validate(json.readTree("""
+                {"mode":"SPECIFIC_ITEMS","requestedItems":[
+                  {"name":"milk","slug":"whole-milk","quantity":1},
+                  {"name":"bread","slug":"basic-bread"},
+                  {"name":"eggs","slug":"Not A Slug!"},
+                  {"name":"ghee","slug":"%s"},
+                  {"name":"curd","slug":"%s"},
+                  {"name":"paneer","slug":5},
+                  {"name":"butter","slug":""},
+                  {"name":"cheese","slug":null},
+                  {"name":"tea"}],
+                 "allowedCategories":["dairy-eggs"],"maxTotalPaise":30000}""".formatted(longSlug, exactly120)),
+                limits, Set.of("whole-milk"));
+        assertThat(v.scope().requestedItems()).extracting(RequestedItem::slug)
+                .containsExactly("whole-milk", null, null, null, null, null, null, null, null);
+        // Well-formed (at most 120 characters) is recorded as is; anything else is "[malformed]".
+        assertThat(v.droppedSlugs()).extracting(TaskScope.DroppedSlug::name, TaskScope.DroppedSlug::slug).containsExactly(
+                org.assertj.core.groups.Tuple.tuple("bread", "basic-bread"),
+                org.assertj.core.groups.Tuple.tuple("eggs", "[malformed]"),
+                org.assertj.core.groups.Tuple.tuple("ghee", "[malformed]"),
+                org.assertj.core.groups.Tuple.tuple("curd", exactly120),
+                org.assertj.core.groups.Tuple.tuple("paneer", "[malformed]"),
+                org.assertj.core.groups.Tuple.tuple("butter", "[malformed]"));
+    }
+
+    @Test
+    void aSlugThatExistsInTheCatalogButWasNotTrustedIsDroppedToo() throws Exception {
+        TaskScope.Limits limits = new TaskScope.Limits(List.of("dairy-eggs"), 50_000, 30_000);
+        TaskScope.Validated v = TaskScope.validate(json.readTree("""
+                {"mode":"SPECIFIC_ITEMS","requestedItems":[{"name":"milk","slug":"premium-dairy-pack"}],
+                 "allowedCategories":["dairy-eggs"],"maxTotalPaise":30000}"""), limits, Set.of("whole-milk"));
+        assertThat(v.scope().requestedItems().getFirst().slug()).isNull();
+        assertThat(v.droppedSlugs()).hasSize(1);
     }
 }

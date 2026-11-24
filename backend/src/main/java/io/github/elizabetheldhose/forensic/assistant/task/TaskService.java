@@ -55,7 +55,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /** Creates tasks (intent step), reads them, cancels them, and applies the user's decisions on additions. */
 @Slf4j
@@ -212,7 +214,11 @@ public class TaskService {
             if (call == null) {
                 throw new TaskScope.Invalid("The model did not return a scope.");
             }
-            TaskScope scope = TaskScope.validate(call.arguments(), limits);
+            // A slug is trusted only because it was sent to the model as trusted data, never because it
+            // exists in the catalog.
+            Set<String> trustedSlugs = usual.stream().map(UsualItem::slug).collect(Collectors.toSet());
+            TaskScope.Validated validated = TaskScope.validate(call.arguments(), limits, trustedSlugs);
+            TaskScope scope = validated.scope();
             repository.setScope(id, json.writeValueAsString(scope), scope.maxTotalPaise());
 
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -221,6 +227,12 @@ public class TaskService {
             payload.put("mandateId", mandate.id().toString());
             payload.put("messageSha256", Hashing.hex(Hashing.sha256(message)));
             payload.put("scope", scopeMap(scope));
+            payload.put("droppedSlugs", validated.droppedSlugs().stream().map(d -> {
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("name", d.name());
+                entry.put("slug", d.slug());
+                return entry;
+            }).toList());
             ledger.append(userId, "TASK_STARTED", payload);
             events.emit(id, "STARTED", Map.of("message", message, "scope", scopeMap(scope)));
             runner.start(id);

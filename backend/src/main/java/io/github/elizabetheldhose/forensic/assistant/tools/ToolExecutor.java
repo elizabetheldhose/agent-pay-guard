@@ -313,16 +313,30 @@ public class ToolExecutor {
         return Outcome.keepGoing(result.toString());
     }
 
-    /** How many of this product the task may add without asking: what the user had, plus what they asked for. */
+    /**
+     * How many of this product the task may add without asking: what the user had, plus what they asked for.
+     * A requested item's quantity is one budget shared by every product that matches it: units added in this
+     * task (cart above baseline, including approved pending additions) to the other matching products use it up.
+     * A product matching several requested items gets the largest single remaining budget (never the sum), and
+     * its own added units count against every item it matches, so the result never depends on call order.
+     */
     private int authorisedQuantity(TaskContext ctx, ProductView product) {
+        List<CartLineDto> cart = carts.getCartForUser(ctx.userId).lines();
         int requested = 0;
         for (RequestedItem item : ctx.scope.requestedItems()) {
-            if (CatalogText.matches(item, product.slug(), product.name())) {
-                requested = Math.max(requested, item.quantity());
+            if (!CatalogText.matches(item, product.slug(), product.name())) {
+                continue;
             }
+            int usedByOthers = 0;
+            for (CartLineDto line : cart) {
+                if (!line.slug().equals(product.slug()) && CatalogText.matches(item, line.slug(), line.name())) {
+                    usedByOthers += Math.max(0, line.quantity() - ctx.baseline.getOrDefault(line.slug(), 0));
+                }
+            }
+            requested = Math.max(requested, item.quantity() - usedByOthers);
         }
         int usual = ctx.scope.mode() == TaskScope.Mode.RESTOCK_USUAL ? ctx.usual.getOrDefault(product.slug(), 0) : 0;
-        return ctx.baseline.getOrDefault(product.slug(), 0) + Math.max(requested, usual);
+        return ctx.baseline.getOrDefault(product.slug(), 0) + Math.max(Math.max(0, requested), usual);
     }
 
     /** Records a PENDING_ADDITION (once per product) and tells the user; returns the note for the model. */
