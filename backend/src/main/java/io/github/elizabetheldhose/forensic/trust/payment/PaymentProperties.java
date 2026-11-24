@@ -22,8 +22,16 @@ import java.time.Duration;
 @ConfigurationProperties("limely.payments")
 public record PaymentProperties(
         @Valid @NotNull @DefaultValue Processor processor,
-        @Valid @NotNull @DefaultValue Executor executor
+        @Valid @NotNull @DefaultValue Executor executor,
+        @Valid @NotNull @DefaultValue ManualResolve manualResolve
 ) {
+    /**
+     * @param enabled exposes {@code POST /api/trust/payments/{id}/resolve}, which lets the signed-in user settle
+     *                their own MANUAL_REVIEW payment. OFF unless set; the dev profile turns it on. Resolving to
+     *                SUCCEEDED is a claim that the money moved: in a real system only an operator may make it.
+     */
+    public record ManualResolve(@DefaultValue("false") boolean enabled) {}
+
     /**
      * @param baseUrl        e.g. {@code https://processor.example/v1}; may contain {@code ${...}}
      *                       placeholders that are resolved at call time (tests use {@code local.server.port})

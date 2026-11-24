@@ -1,5 +1,6 @@
 package io.github.elizabetheldhose.forensic.trust.payment;
 
+import io.github.elizabetheldhose.forensic.trust.TrustProblem;
 import io.github.elizabetheldhose.forensic.trust.crypto.UtcMicros;
 import io.github.elizabetheldhose.forensic.trust.mandate.MandateRepository;
 import io.github.elizabetheldhose.forensic.trust.payment.PaymentClaimService.Job;
@@ -13,6 +14,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Step 3 of the executor: save what the processor said, in one short transaction, never while the
@@ -87,6 +89,49 @@ public class PaymentResultService {
             case UNRESOLVED -> unresolved(row, resolution, from, now);
         }
         return true;
+    }
+
+    /**
+     * A person settles a MANUAL_REVIEW payment. Goes through the same state change, budget release and ledger
+     * entries as a processor answer, so there is no second way to write payment state.
+     * SUCCEEDED keeps the reservation (the money moved); FAILED releases it to the week it was reserved in.
+     * Only the payment's own user, only from MANUAL_REVIEW; anything else changes nothing.
+     *
+     * @param result {@code SUCCEEDED} or {@code FAILED}
+     */
+    @Transactional
+    public void resolveManualReview(long userId, UUID attemptId, String result, String note) {
+        Instant now = UtcMicros.truncate(clock.instant());
+        PaymentRow row = payments.lock(attemptId).filter(r -> r.userId() == userId)
+                .orElseThrow(() -> TrustProblem.notFound("Payment"));
+        if (!"MANUAL_REVIEW".equals(row.executionState())) {
+            throw TrustProblem.conflict("not_in_manual_review",
+                    "This payment is not waiting for a manual decision (it is "
+                            + row.executionState().toLowerCase() + ").");
+        }
+        boolean succeeded = "SUCCEEDED".equals(result);
+        if (!succeeded && !"FAILED".equals(result)) {
+            throw TrustProblem.badRequest("result must be SUCCEEDED or FAILED.");
+        }
+        Map<String, Object> resolved = new LinkedHashMap<>();
+        resolved.put("result", result);
+        resolved.put("resolvedBy", "USER");
+        resolved.put("note", note == null ? "" : note);
+        resolved.put("releasedPaise", succeeded ? 0L : row.amountPaise());
+        // Lock order: attempt+outbox (locked above) -> mandate_period -> ledger head, so the release comes first.
+        if (succeeded) {
+            payments.finish(row.attemptId(), "SUCCEEDED", now, null);
+        } else {
+            payments.finish(row.attemptId(), "FAILED", now, "resolved manually: not paid");
+            mandates.release(row.mandateId(), row.reservedPeriodStart(), row.amountPaise());
+        }
+        ledger.append("PAYMENT_MANUAL_RESOLVED", row, "MANUAL_REVIEW", result, resolved);
+        if (succeeded) {
+            ledger.append("PAYMENT_SUCCEEDED", row, "MANUAL_REVIEW", "SUCCEEDED", Map.of("via", "MANUAL"));
+        } else {
+            ledger.append("PAYMENT_FAILED", row, "MANUAL_REVIEW", "FAILED",
+                    Map.of("via", "MANUAL", "releasedPaise", row.amountPaise()));
+        }
     }
 
     private void unresolved(PaymentRow row, PaymentResolution resolution, String from, Instant now) {

@@ -35,6 +35,14 @@ public class TestAuthConfig {
         return new MutableLlmLimits(properties);
     }
 
+    /** The dev-only resolve path: off, as configured, until a test turns it on (reset before every test). */
+    @Bean
+    @Primary
+    public MutableManualResolveSwitch mutableManualResolveSwitch(
+            io.github.elizabetheldhose.forensic.trust.payment.PaymentProperties properties) {
+        return new MutableManualResolveSwitch(properties);
+    }
+
     /** Retry backoff without waiting: records the waits and moves the pinned clock instead. */
     @Bean
     @Primary

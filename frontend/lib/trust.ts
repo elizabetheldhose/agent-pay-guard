@@ -222,6 +222,7 @@ export const LEDGER_LABELS: Record<string, string> = {
   PAYMENT_UNKNOWN: "Payment status unknown, checking",
   PAYMENT_RECONCILED: "Payment checked with the bank",
   PAYMENT_MANUAL_REVIEW: "Payment needs review",
+  PAYMENT_MANUAL_RESOLVED: "Payment review settled",
   PAYMENT_CANCELLED: "Payment cancelled, budget returned",
 };
 

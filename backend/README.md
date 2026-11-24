@@ -170,7 +170,7 @@ PENDING -> CANCELLED (the mandate or agent was revoked before the charge started
 
 **Revoking cancels what has not started.** Revoking a mandate or an agent cancels its `PENDING` payments in the same transaction: `CANCELLED`, the reservation returned to `reserved_period_start`, outbox `DONE`, ledger `PAYMENT_CANCELLED`. `EXECUTING` and `UNKNOWN` payments are never cancelled, because a charge may already exist at the processor.
 
-**Ledger entries:** `PAYMENT_EXECUTING`, `PAYMENT_SUCCEEDED`, `PAYMENT_FAILED`, `PAYMENT_UNKNOWN`, `PAYMENT_RECONCILED` (a payment that was `UNKNOWN` reached its answer; the payload says the result and whether it was found by `QUERY` or a `RESEND`), `PAYMENT_MANUAL_REVIEW`, `PAYMENT_CANCELLED`.
+**Ledger entries:** `PAYMENT_EXECUTING`, `PAYMENT_SUCCEEDED`, `PAYMENT_FAILED`, `PAYMENT_UNKNOWN`, `PAYMENT_RECONCILED` (a payment that was `UNKNOWN` reached its answer; the payload says the result and whether it was found by `QUERY` or a `RESEND`), `PAYMENT_MANUAL_REVIEW`, `PAYMENT_MANUAL_RESOLVED` (a person settled a `MANUAL_REVIEW` payment; followed by the usual `PAYMENT_SUCCEEDED` or `PAYMENT_FAILED` with `via: MANUAL`), `PAYMENT_CANCELLED`.
 
 **Configuration** (`limely.payments.*`, all in `application.properties`):
 
@@ -183,6 +183,9 @@ PENDING -> CANCELLED (the mandate or agent was revoked before the charge started
 | `executor.max-tries` | 8 | unresolved rounds before `MANUAL_REVIEW` |
 | `executor.backoff-base` / `backoff-cap` | 1s / 60s | delay doubles every unresolved round |
 | `executor.breaker-threshold` / `breaker-open-for` | 5 / 30s | |
+| `manual-resolve.enabled` | **false** | dev-only resolve path, see below. Only the `dev` profile turns it on. |
+
+**Settling a `MANUAL_REVIEW` payment (dev only).** With `limely.payments.manual-resolve.enabled=true` (the `dev` profile; **off by default and in every other profile, where the route does not exist**), the signed-in user can call `POST /api/trust/payments/{attemptId}/resolve` with `{"result":"SUCCEEDED"|"FAILED","note":"..."}` on their own `MANUAL_REVIEW` payment. It runs through `PaymentResultService`: `FAILED` returns the reservation to the week it was reserved in, `SUCCEEDED` keeps it, and the ledger gets `PAYMENT_MANUAL_RESOLVED` plus the usual `PAYMENT_SUCCEEDED`/`PAYMENT_FAILED`. Any other state answers 409; another user's payment answers 404. The frontend does not call it. **Self-resolving to `SUCCEEDED` is a claim that the money moved. It is dev-only; a real system would need an operator role** that checks the processor first.
 
 **The fake processor** (package `fakeprocessor`) exists **only under the `dev` and `test` profiles**: under any other profile it has no beans and no endpoints, and the application still needs a real `processor.base-url` to start. The dev profile points the URL at the built-in fake. The executor reaches it only over HTTP, never by a Java call; its tables are in their own schema `fake_processor` (own Flyway history).
 
