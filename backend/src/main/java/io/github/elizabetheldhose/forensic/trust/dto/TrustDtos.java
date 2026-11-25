@@ -41,7 +41,13 @@ public final class TrustDtos {
 
     // ---- Snapshots -------------------------------------------------------------------------
 
-    public record SnapshotRequest(String nonce, Long timestamp) {}
+    /**
+     * {@code lines} is optional. Absent: the whole cart is frozen (the signed v1 request). Present: only these
+     * quantities are frozen (the signed v2 request), which can only narrow what a payment covers.
+     */
+    public record SnapshotRequest(String nonce, Long timestamp, List<SnapshotLineRequest> lines) {}
+
+    public record SnapshotLineRequest(String slug, Integer quantity) {}
 
     public record SnapshotLineDto(long productId, String productSlug, String productName, long sellerId,
                                   String categorySlug, int quantity, int unitPricePaise, long lineTotalPaise) {}

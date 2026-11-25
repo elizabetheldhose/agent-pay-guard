@@ -117,10 +117,15 @@ public class TaskLifecycle {
         java.util.Set<String> approved = new java.util.HashSet<>();
         List<String[]> skippedItems = new ArrayList<>();   // {additionId, text}
         List<String> rejected = new ArrayList<>();
+        List<String> leftOut = List.of();   // cart lines the payment did not cover, as of the last payment request
         for (EventRow event : repository.events(task.id(), 0)) {
             JsonNode data = parse(event.dataJson());
             switch (event.type()) {
+                case "CART_READY" -> leftOut = leftOutOf(data);
                 case "STEP" -> {
+                    if (data.has("leftOut")) {
+                        leftOut = leftOutOf(data);   // the "nothing to pay for" step
+                    }
                     if ("ADDED".equals(data.path("kind").asText())) {
                         String item = data.path("name").asText() + " x" + data.path("qty").asInt();
                         if ("approval".equals(data.path("tool").asText())) {
@@ -171,7 +176,21 @@ public class TaskLifecycle {
         if (!rejected.isEmpty()) {
             out.append(" Blocked: ").append(String.join("; ", rejected)).append('.');
         }
+        if (!leftOut.isEmpty() && !"CANCELLED".equals(state)) {
+            out.append(" Your cart still has ").append(String.join(", ", leftOut))
+                    .append(" (not included in this payment).");
+        }
         return out.toString();
+    }
+
+    /** "Curd" or "Whole Milk x2": every line still in the cart that this task's payment does not cover. */
+    private static List<String> leftOutOf(JsonNode data) {
+        List<String> items = new ArrayList<>();
+        for (JsonNode line : data.path("leftOut")) {
+            int quantity = line.path("quantity").asInt(1);
+            items.add(line.path("name").asText() + (quantity > 1 ? " x" + quantity : ""));
+        }
+        return items;
     }
 
     private static boolean isUnsettledReview(AttemptState payment) {

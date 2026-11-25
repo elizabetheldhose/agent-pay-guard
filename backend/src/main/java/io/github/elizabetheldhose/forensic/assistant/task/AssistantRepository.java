@@ -296,6 +296,38 @@ public class AssistantRepository {
                 .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
     }
 
+    // ---- Added by the task (what its payment covers) --------------------------------------------
+
+    /** The task put {@code quantity} more of this product in the cart (its own tool call, or an approved addition). */
+    public void addTaskAdded(UUID taskId, long productId, int quantity) {
+        jdbc.update("""
+                        INSERT INTO assistant_task_added (task_id, product_id, quantity) VALUES (:taskId, :productId, :q)
+                        ON CONFLICT (task_id, product_id) DO UPDATE SET quantity = assistant_task_added.quantity + :q
+                        """,
+                new MapSqlParameterSource("taskId", taskId).addValue("productId", productId).addValue("q", quantity));
+    }
+
+    /** The task took units out of the cart again; never below zero, and a row at zero is removed. */
+    public void reduceTaskAdded(UUID taskId, long productId, int quantity) {
+        MapSqlParameterSource params = new MapSqlParameterSource("taskId", taskId).addValue("productId", productId)
+                .addValue("q", quantity);
+        jdbc.update("DELETE FROM assistant_task_added WHERE task_id = :taskId AND product_id = :productId AND quantity <= :q",
+                params);
+        jdbc.update("""
+                UPDATE assistant_task_added SET quantity = quantity - :q
+                WHERE task_id = :taskId AND product_id = :productId AND quantity > :q
+                """, params);
+    }
+
+    public Map<String, Integer> addedBySlug(UUID taskId) {
+        return jdbc.query("""
+                        SELECT p.slug, a.quantity FROM assistant_task_added a JOIN product p ON p.id = a.product_id
+                        WHERE a.task_id = :taskId
+                        """, new MapSqlParameterSource("taskId", taskId),
+                (rs, n) -> Map.entry(rs.getString("slug"), rs.getInt("quantity"))).stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+    }
+
     // ---- Pending additions ---------------------------------------------------------------------
 
     public void insertPending(UUID id, UUID taskId, long productId, int quantity, String reason, Instant now) {

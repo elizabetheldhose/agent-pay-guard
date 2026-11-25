@@ -6,6 +6,7 @@ import io.github.elizabetheldhose.forensic.assistant.AssistantProperties;
 import io.github.elizabetheldhose.forensic.assistant.agent.ManagedAgentSigner;
 import io.github.elizabetheldhose.forensic.trust.attempt.AuthorizationGate;
 import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.AttemptRequest;
+import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.SnapshotLineRequest;
 import io.github.elizabetheldhose.forensic.trust.snapshot.SnapshotService;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
@@ -17,6 +18,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -69,14 +72,23 @@ public class GateClient {
     /** A signed request, kept whole so a retry after a network error is byte-for-byte the same request. */
     public record SignedAttempt(String idempotencyKey, UUID agentId, String body, String signature) {}
 
-    public Snapshot snapshot(UUID agentId) {
+    /**
+     * Freezes only the given quantities (product slug to quantity), never the rest of the cart: the signed v2
+     * snapshot request. An assistant task's payment covers what the task added, nothing else.
+     */
+    public Snapshot snapshot(UUID agentId, Map<String, Integer> lines) {
         String nonce = nonce();
         long timestamp = clock.instant().getEpochSecond();
-        String body = "{\"nonce\":\"" + nonce + "\",\"timestamp\":" + timestamp + "}";
+        List<SnapshotLineRequest> wanted = lines.entrySet().stream()
+                .map(e -> new SnapshotLineRequest(e.getKey(), e.getValue())).toList();
+        com.fasterxml.jackson.databind.node.ObjectNode bodyNode = json.createObjectNode().put("nonce", nonce)
+                .put("timestamp", timestamp);
+        com.fasterxml.jackson.databind.node.ArrayNode array = bodyNode.putArray("lines");
+        wanted.forEach(line -> array.addObject().put("slug", line.slug()).put("quantity", line.quantity()));
         HttpRequest request = request("/api/trust/cart-snapshots")
                 .header("X-Agent-Id", agentId.toString())
-                .header("X-Signature", signer.sign(agentId, SnapshotService.canonicalRequest(nonce, timestamp)))
-                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+                .header("X-Signature", signer.sign(agentId, SnapshotService.canonicalRequest(nonce, timestamp, wanted)))
+                .POST(HttpRequest.BodyPublishers.ofString(bodyNode.toString())).build();
         HttpResponse<String> response = send(request);
         JsonNode node = parse(response);
         if (response.statusCode() != 201) {

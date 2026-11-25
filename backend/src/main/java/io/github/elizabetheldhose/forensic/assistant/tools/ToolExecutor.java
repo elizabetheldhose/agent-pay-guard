@@ -58,6 +58,8 @@ public class ToolExecutor {
     }
 
     private static final int GATE_TRIES = 3;
+    /** The error code of a payment request when the task has added nothing that is still in the cart. */
+    public static final String NOTHING_TO_PAY = "nothing_to_pay";
 
     private final ToolSchemas schemas;
     private final AssistantRepository repository;
@@ -299,10 +301,12 @@ public class ToolExecutor {
         ObjectNode result = json.createObjectNode().put("ok", true).put("cart_quantity", target);
         if (target > current) {
             int added = target - current;
+            repository.addTaskAdded(ctx.taskId, product.id(), added);   // this task's own addition: its payment covers it
             step(ctx, tool, "ok", "ADDED", "Added " + added + " × " + product.name() + " to the cart",
                     Rupees.format((long) product.pricePaise() * added), product.slug(), product.name(), added);
             result.put("added_now", added);
         } else {
+            repository.reduceTaskAdded(ctx.taskId, product.id(), current - target);   // never below what it added
             step(ctx, tool, "ok", "REMOVED", target == 0 ? "Removed " + product.name() + " from the cart"
                     : "Lowered " + product.name() + " to " + target, null, product.slug(), product.name(), 0);
         }
@@ -403,21 +407,55 @@ public class ToolExecutor {
     }
 
     private Outcome requestPayment(TaskContext ctx) {
-        repository.setPaymentRequested(ctx.taskId);
         if (repository.countPending(ctx.taskId) > 0) {
+            repository.setPaymentRequested(ctx.taskId);
             awaitUser(ctx, "Waiting for your decision on items I didn't add.");
             return Outcome.stop(json.createObjectNode().put("ok", true).put("status", "waiting_for_user")
                     .put("message", "The user must decide on pending additions first; payment will be retried after.")
                     .toString());
         }
 
+        // The payment covers what this task added, never lines that were in the cart before it started.
+        List<CartLineDto> cart = carts.getCartForUser(ctx.userId).lines();
+        Map<String, Integer> added = repository.addedBySlug(ctx.taskId);
+        Map<String, Integer> payable = new LinkedHashMap<>();
+        List<Map<String, Object>> leftOut = new java.util.ArrayList<>();
+        for (CartLineDto line : cart) {
+            int pay = Math.min(added.getOrDefault(line.slug(), 0), line.quantity());   // never more than is in the cart
+            if (pay > 0) {
+                payable.put(line.slug(), pay);
+            }
+            if (line.quantity() > pay) {
+                Map<String, Object> rest = new LinkedHashMap<>();
+                rest.put("slug", line.slug());
+                rest.put("name", line.name());
+                rest.put("quantity", line.quantity() - pay);
+                leftOut.add(rest);
+            }
+        }
+        leftOut.sort(java.util.Comparator.comparing(rest -> String.valueOf(rest.get("name"))));   // a stable sentence
+        if (payable.isEmpty()) {
+            // Nothing the task added is in the cart: there is nothing to ask InstantTrust for.
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("tool", ToolSchemas.REQUEST_PAYMENT);
+            data.put("status", "ok");
+            data.put("kind", "INFO");
+            data.put("text", "Nothing to pay for");
+            data.put("detail", "I didn't add anything to your cart, so no payment was requested.");
+            data.put("leftOut", leftOut);
+            events.emit(ctx.taskId, "STEP", data);
+            return Outcome.keepGoing(error(NOTHING_TO_PAY, "You have not added anything to the cart in this task, "
+                    + "so there is nothing to pay for. Items that were already in the cart are not paid by this task."));
+        }
+        repository.setPaymentRequested(ctx.taskId);
+
         Snapshot snapshot;
         try {
-            snapshot = gate.snapshot(ctx.agentId);
+            snapshot = gate.snapshot(ctx.agentId, payable);
         } catch (GateException e) {
             return Outcome.keepGoing(error("snapshot_failed", e.getMessage()));
         }
-        emitCartReady(ctx, snapshot);
+        emitCartReady(ctx, snapshot, leftOut);
         if (snapshot.totalPaise() > ctx.scope.maxTotalPaise()) {
             return reject(ctx, ToolSchemas.REQUEST_PAYMENT, "over_max_total", null, null,
                     "The cart total " + Rupees.format(snapshot.totalPaise()) + " is above the "
@@ -500,8 +538,9 @@ public class ToolExecutor {
         }
     }
 
-    private void emitCartReady(TaskContext ctx, Snapshot snapshot) {
+    private void emitCartReady(TaskContext ctx, Snapshot snapshot, List<Map<String, Object>> leftOut) {
         Map<String, Object> data = new LinkedHashMap<>();
+        data.put("leftOut", leftOut);
         data.put("snapshotId", snapshot.snapshotId());
         data.put("totalPaise", snapshot.totalPaise());
         data.put("itemTotalPaise", snapshot.body().path("itemTotalPaise").asLong());

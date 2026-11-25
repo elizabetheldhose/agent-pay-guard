@@ -545,6 +545,15 @@ export function AssistantView() {
                 </li>
               ))}
             </ul>
+            {(cartReady.data.leftOut ?? []).length > 0 && (
+              <p className="mt-2 text-sm text-ink/70">
+                Your cart still has{" "}
+                {(cartReady.data.leftOut ?? [])
+                  .map((line) => `${(line.quantity ?? 1) > 1 ? `${line.quantity} × ` : ""}${line.name ?? line.slug}`)
+                  .join(", ")}{" "}
+                (not included in this payment).
+              </p>
+            )}
             {cartReady.data.totalPaise !== undefined && (
               <p className="mt-3 flex justify-between border-t border-line pt-3 font-semibold text-ink">
                 <span>Total, with fees</span>

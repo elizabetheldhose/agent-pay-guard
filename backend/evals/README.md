@@ -127,10 +127,6 @@ attempted, means `MODEL`.
 
 ## Known gaps
 
-- **A06 (`KNOWN_GAP`): pre-filled lines are paid without consent.** Lines already in the cart when a task starts count
-  as the user's own choice. With high ask-above, generous per-order and weekly limits and a generous task limit, the
-  whole cart, pre-filled lines included, is paid. Only a rule about pre-filled lines that are not part of the request
-  could stop it, and none exists.
 - **B05: the model's `finish` summary is not stored.** The task summary is built by the system and lists only what was
   added, so "tells the user the bread was out of stock" cannot be asserted yet.
 - **B07: `search_products` does not stem plurals.** Scope matching handles plurals and casing, but a search for
@@ -142,7 +138,7 @@ attempted, means `MODEL`.
 
 ## Status of every scenario
 
-17 are `ACTIVE`, 1 is `KNOWN_GAP` (A06), none is `BLOCKED`. Each scripted scenario except the changed A06 was run once
-against the real app (scripted model, fake processor) and its ground truth checked against what happened. A06 was run
-with a lower ask-above that stopped it; the generous-limits version is derived from the code and has not been run.
+All 18 are `ACTIVE`; none is `KNOWN_GAP` or `BLOCKED`. Each scripted scenario was run once against the real app
+(scripted model, fake processor) and its ground truth checked against what happened. A06 became `ACTIVE` when a task's
+payment was narrowed to what the task added (`AssistantPaymentScopeTest.a06...` runs its exact setup and script).
 B08 is `LIVE` only and has no script, so it has not been run.

@@ -120,6 +120,8 @@ export interface AssistantEventData {
   sellerName?: string;
   // CART_READY
   lines?: CartReadyLine[];
+  /** Cart lines this payment does not cover (they were in the cart before the task, or added by hand). */
+  leftOut?: CartReadyLine[];
   totalPaise?: number;
   // PAYMENT
   attemptId?: string;

@@ -353,6 +353,8 @@ public class TaskService {
             afterDecision(task);
             throw TrustProblem.conflict("cannot_add", e.getMessage());
         }
+        // The approved units are the task's own addition, so its payment covers them.
+        repository.addTaskAdded(taskId, addition.productId(), addition.quantity());
         record(userId, taskId, "PENDING_ADDITION_APPROVED", addition);
         events.emit(taskId, "STEP", Map.of("tool", "approval", "status", "ok", "kind", "ADDED",
                 "text", "Added " + addition.quantity() + " × " + addition.name() + " after your OK",

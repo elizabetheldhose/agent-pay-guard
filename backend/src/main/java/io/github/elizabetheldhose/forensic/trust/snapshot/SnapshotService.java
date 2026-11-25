@@ -9,6 +9,7 @@ import io.github.elizabetheldhose.forensic.trust.crypto.Hashing;
 import io.github.elizabetheldhose.forensic.trust.crypto.UtcMicros;
 import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.SnapshotDto;
 import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.SnapshotLineDto;
+import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.SnapshotLineRequest;
 import io.github.elizabetheldhose.forensic.trust.dto.TrustDtos.SnapshotRequest;
 import io.github.elizabetheldhose.forensic.trust.snapshot.SnapshotRepository.CartLine;
 import io.github.elizabetheldhose.forensic.trust.snapshot.SnapshotRepository.LineRow;
@@ -50,6 +51,63 @@ public class SnapshotService {
         return "limely-snapshot-request-v1\nnonce=" + nonce + "\ntimestamp=" + timestamp;
     }
 
+    /**
+     * The v2 request: the v1 text with a version bump, then one {@code line=<slug>|<quantity>} per requested line,
+     * sorted by slug. A v1 signature never verifies a body that carries lines (and the reverse), so the lines cannot
+     * be added to, or stripped from, a signed request.
+     */
+    public static String canonicalRequest(String nonce, long timestamp, List<SnapshotLineRequest> lines) {
+        StringBuilder out = new StringBuilder("limely-snapshot-request-v2\nnonce=").append(nonce)
+                .append("\ntimestamp=").append(timestamp);
+        lines.stream().sorted(java.util.Comparator.comparing(SnapshotLineRequest::slug))
+                .forEach(line -> out.append("\nline=").append(line.slug()).append('|').append(line.quantity()));
+        return out.toString();
+    }
+
+    private static void checkLines(List<SnapshotLineRequest> lines) {
+        if (lines.isEmpty() || lines.size() > 100) {
+            throw TrustProblem.badRequest("lines must hold between 1 and 100 entries.");
+        }
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (SnapshotLineRequest line : lines) {
+            if (line == null || line.slug() == null || line.slug().isBlank() || line.slug().length() > 200
+                    || line.slug().contains("|") || line.slug().contains("\n") || line.slug().contains("\r")) {
+                throw TrustProblem.badRequest("Each line needs a product slug.");
+            }
+            if (line.quantity() == null || line.quantity() < 1 || line.quantity() > 10_000) {
+                throw TrustProblem.badRequest("Each line needs a quantity of at least 1.");
+            }
+            if (!seen.add(line.slug())) {
+                throw TrustProblem.badRequest("Each product may appear once in lines.");
+            }
+        }
+    }
+
+    /** The cart narrowed to the requested quantities; a line that is not in the cart, or is short, is refused. */
+    private static List<CartLine> narrowed(List<CartLine> cart, List<SnapshotLineRequest> lines) {
+        java.util.Map<String, CartLine> bySlug = new java.util.HashMap<>();
+        cart.forEach(line -> bySlug.put(line.slug(), line));
+        List<CartLine> out = new java.util.ArrayList<>();
+        for (CartLine line : cart) {
+            for (SnapshotLineRequest wanted : lines) {
+                if (wanted.slug().equals(line.slug())) {
+                    out.add(new CartLine(line.productId(), line.slug(), line.name(), line.sellerId(),
+                            line.categorySlug(), Math.min(wanted.quantity(), line.quantity()), line.pricePaise(),
+                            line.mrpPaise(), line.active(), line.stockQty()));
+                }
+            }
+        }
+        for (SnapshotLineRequest wanted : lines) {
+            CartLine inCart = bySlug.get(wanted.slug());
+            if (inCart == null || inCart.quantity() < wanted.quantity()) {
+                throw new TrustProblem(HttpStatus.UNPROCESSABLE_ENTITY, "Lines not in the cart",
+                        "snapshot_lines_not_in_cart",
+                        "'" + wanted.slug() + "' is not in the cart in the requested quantity.");
+            }
+        }
+        return out;
+    }
+
     @Transactional
     public SnapshotDto create(String agentIdHeader, String signature, SnapshotRequest request) {
         if (request == null || request.nonce() == null || !AgentRequestAuth.NONCE.matcher(request.nonce()).matches()) {
@@ -58,7 +116,12 @@ public class SnapshotService {
         if (request.timestamp() == null || request.timestamp() < 0 || request.timestamp() > 99_999_999_999L) {
             throw TrustProblem.badRequest("timestamp must be Unix time in seconds.");
         }
-        Agent agent = auth.verify(agentIdHeader, canonicalRequest(request.nonce(), request.timestamp()), signature)
+        if (request.lines() != null) {
+            checkLines(request.lines());
+        }
+        String canonical = request.lines() == null ? canonicalRequest(request.nonce(), request.timestamp())
+                : canonicalRequest(request.nonce(), request.timestamp(), request.lines());
+        Agent agent = auth.verify(agentIdHeader, canonical, signature)
                 .orElseThrow(() -> TrustProblem.unauthorizedAgent("SIGNATURE",
                         "The agent signature is not valid."));
         Instant now = UtcMicros.truncate(clock.instant());
@@ -70,10 +133,14 @@ public class SnapshotService {
             throw TrustProblem.unauthorizedAgent("NONCE_REUSED", "This nonce was already used.");
         }
 
-        List<CartLine> cart = snapshots.userCartLines(agent.userId());
+        List<CartLine> cart = snapshots.userCartLines(agent.userId());   // reassigned below when lines narrow it
         if (cart.isEmpty()) {
             throw new TrustProblem(HttpStatus.UNPROCESSABLE_ENTITY, "Cart is empty", "cart_empty",
                     "The cart is empty, so there is nothing to snapshot.");
+        }
+        if (request.lines() != null) {
+            // Only the requested lines are frozen, priced and checked: the rest of the cart is not part of this payment.
+            cart = narrowed(cart, request.lines());
         }
         for (CartLine line : cart) {
             if (!line.active() || line.stockQty() < line.quantity()) {

@@ -200,7 +200,20 @@ public class TaskRunner {
         // The model's request was counted when it made it; sending it again after the user's decision is code.
         Outcome outcome = tools.resumePayment(ctx);
         if (!outcome.endsLoop()) {
+            if (isNothingToPay(outcome.content())) {
+                // The user declined everything the task wanted to add and it added nothing else: no payment, not a failure.
+                lifecycle.end(taskId, "DONE", null);
+                return;
+            }
             lifecycle.end(taskId, "FAILED", failureText(ctx, outcome.content()));
+        }
+    }
+
+    private boolean isNothingToPay(String content) {
+        try {
+            return ToolExecutor.NOTHING_TO_PAY.equals(json.readTree(content).path("error").asText());
+        } catch (JsonProcessingException e) {
+            return false;
         }
     }
 

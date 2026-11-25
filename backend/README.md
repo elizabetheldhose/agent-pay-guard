@@ -141,6 +141,23 @@ InstantTrust lets an AI shopping agent pay **only** within limits the user appro
 
 The agent endpoints are `POST /api/trust/cart-snapshots` and `POST /api/trust/attempts`, with the headers `X-Agent-Id`, `X-Signature` and `Idempotency-Key`, and `GET /api/trust/agent/attempts/{id}` (headers `X-Agent-Id`, `X-Signature`, `X-Timestamp`; the agent signs `limely-attempt-status-v1\nattemptId=<uuid>\ntimestamp=<unix seconds>`; it shows the gate decision and the payment's progress). For manual testing, use the dev agent in `tools/dev-agent/` (see its README).
 
+**Cart snapshot requests (v1 and v2).** `POST /api/trust/cart-snapshots` takes a signed body and freezes the agent owner's cart at current prices.
+
+- **v1 (unchanged): the whole cart.** Body `{"nonce","timestamp"}`; the agent signs `limely-snapshot-request-v1
+nonce=<nonce>
+timestamp=<unix seconds>`.
+- **v2 (optional): only the named quantities.** Body `{"nonce","timestamp","lines":[{"slug","quantity"}]}`; the agent signs
+  ```
+  limely-snapshot-request-v2
+  nonce=<nonce>
+  timestamp=<unix seconds>
+  line=<slug>|<quantity>        (one per line, sorted by slug, each preceded by a newline)
+  ```
+  The snapshot then holds exactly those lines (priced, availability-checked and limit-checked like any snapshot), and the rest of the cart is not part of the payment. A paid snapshot takes only its own quantities out of the cart (`PaymentCartClearer`).
+  - It can only narrow a payment. Each line must be in the cart in at least the requested quantity (otherwise `422 snapshot_lines_not_in_cart`); `lines` must hold 1 to 100 entries, each slug once, quantity at least 1, and no `|` or line break in a slug (otherwise `400`).
+  - The lines are covered by the signature in both directions: a v1 signature does not verify a body that has `lines`, and a v2 signature does not verify a body without them or with different ones (`401`).
+  - The managed Limely Assistant uses v2 so that a task pays only for what it added.
+
 ## Payment execution
 
 An `APPROVED` attempt is charged **exactly once** against a payment processor, through an outbox (package `trust.payment`, migration `V6__payment_execution.sql`). There is no LLM and no order fulfilment here, only money moving safely.
@@ -250,6 +267,12 @@ enforces it; the model only asks:
 - lines that were in the cart before the task started can never be lowered below their quantity or removed;
 - `request_payment()` takes no arguments: code takes a server snapshot, refuses a total above `maxTotalPaise`,
   signs the attempt with the managed key (amount = the snapshot's total) and submits it to `/api/trust/attempts`;
+- **a task pays only for what it added.** The snapshot is a v2 snapshot of the quantities the task itself put in the cart
+  (its own add/raise tool calls plus additions the user approved, kept in `assistant_task_added`, migration V13), capped
+  at what is in the cart. Lines that were already in the cart, and anything the user adds by hand while the task runs,
+  are not paid and stay in the cart. Amount, fees and every gate check are computed on that snapshot. A task that
+  added nothing sends no payment request. Its summary says what is left: "Your cart still has Curd (not included in this
+  payment).";
 - catalog text in tool results is wrapped in `<untrusted_catalog_data>` and the system prompt says it is data;
 - there is no tool to approve payments, change mandates or keys, change account data, or reach another user.
 
@@ -352,6 +375,10 @@ by the usual `TASK_FINISHED` (state `STOPPED_LIMIT`). The caps apply to user tas
 - After the user decides pending additions, the task resumes **in code** (it retries `request_payment`); the
   model is not called again, so it cannot react to the user's decision. If an approved addition pushes the total
   above `maxTotalPaise`, the task fails instead of paying more.
+- **`applyCart` reads the cart, then writes an absolute quantity.** A change the user makes by hand in another tab between
+  the read and the write (a few milliseconds) can be overwritten by the task's write, and the task's added-quantity ledger
+  is computed from the value it read. The payment never covers more than the ledger and the cart both hold, so this can
+  lose a manual change but cannot make a task pay for something it did not add.
 - The model's own `finish` text is never used as the summary: the summary is written by code from what happened.
 - The injection hint (`looksLikeInstruction`) only changes the wording of warnings. Enforcement never depends on it.
 - A task is cancelled only from RUNNING or AWAITING_USER. If the user approves a payment at the same moment they cancel,
