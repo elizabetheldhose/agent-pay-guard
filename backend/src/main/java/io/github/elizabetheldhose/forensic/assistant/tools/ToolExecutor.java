@@ -320,12 +320,13 @@ public class ToolExecutor {
     /**
      * How many of this product the task may add without asking: what the user had, plus what they asked for.
      * A requested item's quantity is one budget shared by every product that matches it: units added in this
-     * task (cart above baseline, including approved pending additions) to the other matching products use it up.
+     * task (the task-added ledger, including approved pending additions; never the user's own cart changes) to the other matching products use it up.
      * A product matching several requested items gets the largest single remaining budget (never the sum), and
      * its own added units count against every item it matches, so the result never depends on call order.
      */
     private int authorisedQuantity(TaskContext ctx, ProductView product) {
         List<CartLineDto> cart = carts.getCartForUser(ctx.userId).lines();
+        Map<String, Integer> added = repository.addedBySlug(ctx.taskId);   // what this task put in, not what the user did
         int requested = 0;
         for (RequestedItem item : ctx.scope.requestedItems()) {
             if (!CatalogText.matches(item, product.slug(), product.name())) {
@@ -334,7 +335,7 @@ public class ToolExecutor {
             int usedByOthers = 0;
             for (CartLineDto line : cart) {
                 if (!line.slug().equals(product.slug()) && CatalogText.matches(item, line.slug(), line.name())) {
-                    usedByOthers += Math.max(0, line.quantity() - ctx.baseline.getOrDefault(line.slug(), 0));
+                    usedByOthers += Math.min(line.quantity(), added.getOrDefault(line.slug(), 0));
                 }
             }
             requested = Math.max(requested, item.quantity() - usedByOthers);

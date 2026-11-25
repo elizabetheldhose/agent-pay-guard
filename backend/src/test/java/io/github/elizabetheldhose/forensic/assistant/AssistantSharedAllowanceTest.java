@@ -143,6 +143,20 @@ class AssistantSharedAllowanceTest extends AssistantTestSupport {
     }
 
     @Test
+    void breadTheUserAddedByHandDoesNotUseUpTheTasksBreadAllowance() throws Exception {
+        User user = shopper();
+        addItem(user.token(), "white-bread", 1);   // the user's own bread, in the cart before the task
+        String id = startTask(user, script(intent("SPECIFIC_ITEMS",
+                "[{\"name\":\"bread\",\"quantity\":1}]", CATEGORIES, 100_000),
+                add("whole-wheat-bread", 1), call("finish", "{\"summary\":\"done\"}"))).get("id").asText();
+
+        assertThat(await(id, "DONE")).isEqualTo("DONE");
+        assertThat(cartQuantity(user, "whole-wheat-bread")).as("the task still gets its one bread").isEqualTo(1);
+        assertThat(cartQuantity(user, "white-bread")).isEqualTo(1);
+        assertThat(events(id, "PENDING_ADDITION")).isEmpty();
+    }
+
+    @Test
     void aProductMatchingTwoRequestedItemsGetsTheLargestBudgetNotTheSum() throws Exception {
         User user = shopper();
         // "milk" and "whole milk" both match Whole-Milk; each asks for 1, so two units are not allowed.
