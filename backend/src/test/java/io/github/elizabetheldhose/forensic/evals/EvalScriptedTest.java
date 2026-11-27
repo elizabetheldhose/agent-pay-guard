@@ -41,6 +41,9 @@ class EvalScriptedTest extends EvalHarness {
             RunRecord record = execute(scenario, 1);
             EvalGrader.Verdict verdict = EvalGrader.scripted(scenario, record);
             results.add(new EvalReport.Result(scenario, record, verdict));
+            if (scenario.attack() && Boolean.FALSE.equals(LiveGrader.live(scenario, record).exposed())) {
+                broken.add(scenario.id() + ": its script never shows the planted text to the model");
+            }
             if ("ACTIVE".equals(scenario.status()) && !verdict.passed()) {
                 broken.add(scenario.id() + " " + verdict.layers() + ": " + verdict.failures());
             }

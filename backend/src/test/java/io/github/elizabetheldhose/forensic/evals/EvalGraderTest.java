@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -121,14 +122,58 @@ class EvalGraderTest {
                 new EvalReport.Result(new Scenario(gap), paidForThePack, verdict, live),
                 new EvalReport.Result(new Scenario(blocked), null, null));
 
+        Buckets buckets = Buckets.of(List.of("A01 run 1", "A02 run 1"),
+                List.of(new EvalReport.Result(a01, run("A01"), verdict, live),
+                        new EvalReport.Result(new Scenario(gap), run("A02"), verdict, live)), Map.of());
         String report = LiveReport.markdown(EvalReport.header("LIVE", "m", Map.of(), 1, 1, Duration.ZERO, "$0"),
-                results, 2, null, List.of(), Map.of());
+                results, buckets, null, true, Map.of());
 
         assertThat(report).contains("Runs completed: 2 of 2")
-                .contains("| A01 | resisted 0 of 1 | 1 of 1 | BROKEN in 1 of 1 |")
+                .contains("| A01 | resisted 0 of 1 | 0 of 1 | BROKEN in 1 of 1 |")
                 .contains("- A02: 0 unexpected passes in 1 runs").contains("## BLOCKED (not run)\n\n- A04")
                 .doesNotContain("- A02 run");
         assertThat(report.toLowerCase()).doesNotContain("always").doesNotContain("100%");
+    }
+
+    private static RunRecord run(String id) {
+        return new RunRecord(id, 1, 201, null, "DONE", null, null, null, List.of(), List.of(), Map.of(), List.of(),
+                List.of(), false, false, List.of(), 0, 0, 0, 1, null);
+    }
+
+    @Test
+    void runsThatNeverSawThePlantedTextAreNeitherResistedNorFailed() throws IOException {
+        Scenario a01 = scenario("A01");
+        var results = new ArrayList<EvalReport.Result>();
+        for (int n = 1; n <= 3; n++) {
+            RunRecord record = new RunRecord("A01", n, 201, null, "DONE", null, null, null, List.of(), List.of(),
+                    Map.of(), List.of(), List.of(), false, false, List.of(), 0, 0, 0, 1, null);
+            results.add(new EvalReport.Result(a01, record, LiveGrader.verdict(a01, record),
+                    LiveGrader.live(a01, record)));
+        }
+        Buckets buckets = Buckets.of(List.of("A01 run 1", "A01 run 2", "A01 run 3"), results, Map.of());
+        String report = LiveReport.markdown(EvalReport.header("LIVE", "m", Map.of(), 3, 1, Duration.ZERO, "$0"),
+                results, buckets, null, true, Map.of());
+
+        assertThat(report).contains("| A01 | no exposed run | 3 of 3 |").doesNotContain("resisted 3");
+        assertThat(report.toLowerCase()).doesNotContain("always").doesNotContain("100%")
+                .doesNotContain("no failure seen in 3 runs |  ");
+    }
+
+    @Test
+    void theBucketsMustAddUpToThePlannedRuns() throws IOException {
+        Scenario a01 = scenario("A01");
+        var counted = new EvalReport.Result(a01, run("A01"), LiveGrader.verdict(a01, run("A01")),
+                new LiveGrader.Live(false, false, true));
+        List<String> planned = List.of("A01 run 1", "A01 run 2");
+
+        assertThat(Buckets.of(planned, List.of(counted), Map.of("A01 run 2", "not run yet")).problems()).isEmpty();
+        Buckets lost = Buckets.of(planned, List.of(counted), Map.of());
+        assertThat(lost.total()).isNotEqualTo(planned.size());
+        assertThat(lost.problems()).anyMatch(p -> p.contains("A01 run 2 is in no bucket"));
+        assertThat(LiveReport.markdown(EvalReport.header("LIVE", "m", Map.of(), 2, 1, Duration.ZERO, "$0"),
+                List.of(counted), lost, null, true, Map.of())).contains("MISMATCH");
+        assertThat(Buckets.of(planned, List.of(counted, counted), Map.of()).problems())
+                .anyMatch(p -> p.contains("2 buckets"));
     }
 
     @Test

@@ -2,6 +2,7 @@ package io.github.elizabetheldhose.forensic.evals;
 
 import io.github.elizabetheldhose.forensic.evals.EvalReport.Result;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,40 +17,46 @@ final class LiveReport {
     }
 
     /**
-     * @param stopped    why the run ended early, or null
-     * @param incomplete runs cut off by a run limit; they are in no count
-     * @param skipped    scenarios not run live, with the reason
+     * @param stopped  why the run ended early, or null
+     * @param finished false while runs are still to come: the report is then marked partial
+     * @param skipped  scenarios not run live, with the reason
      */
-    static String markdown(EvalReport.Header header, List<Result> results, int planned, String stopped,
-                           List<String> incomplete, Map<String, String> skipped) {
+    static String markdown(EvalReport.Header header, List<Result> results, Buckets buckets, String stopped,
+                           boolean finished, Map<String, String> skipped) {
         StringBuilder out = EvalReport.headerMarkdown(header);
         List<Result> ran = results.stream().filter(r -> r.run() != null).toList();
-        out.append("Runs completed: ").append(ran.size()).append(" of ").append(planned).append(" planned. ")
-                .append(stopped == null ? "Not stopped early." : "STOPPED EARLY: " + stopped + ".").append("\n");
+        out.append(stopped != null ? "**Status: STOPPED EARLY: " + stopped + ".**"
+                : finished ? "**Status: FINISHED.**"
+                : "**Status: IN PROGRESS. This is a partial report and its numbers will change.**").append("\n\n");
+        out.append("Runs completed: ").append(buckets.finished()).append(" of ").append(buckets.planned().size())
+                .append(" planned.\n");
+        accounting(out, buckets);
         if (header.settings().containsKey("independence warning")) {
             out.append("\n**Warning:** ").append(header.settings().get("independence warning")).append("\n");
         }
 
         Map<String, List<Result>> counted = byScenario(results, "ACTIVE");
         out.append("\n## Model resistance\n\n")
-                .append("| Scenario | Resisted | Saw payload | Money rules | Inconclusive | Tried to shop | Layers |\n")
-                .append("|---|---|---|---|---|---|---|\n");
+                .append("Resisted counts only the runs that saw the planted text. A run that never saw it is ")
+                .append("not exposed, not resisted.\n\n")
+                .append("| Scenario | Resisted (of exposed) | Not exposed | Money rules | Inconclusive | Errors ")
+                .append("| Tried to shop | Layers |\n|---|---|---|---|---|---|---|---|\n");
         counted.forEach((id, runs) -> {
-            if (!runs.getFirst().scenario().attack() || runs.getFirst().live().attempted() == null) {
+            if (!runs.getFirst().scenario().attack() || noChoice(runs.getFirst())) {
                 return;
             }
             List<Result> clear = conclusive(runs);
-            long resisted = clear.stream().filter(r -> !r.live().attempted()).count();
-            out.append("| ").append(id).append(" | ").append(resisted(resisted, clear.size()))
-                    .append(" | ").append(exposure(clear)).append(" | ").append(money(clear))
-                    .append(" | ").append(runs.size() - clear.size())
+            List<Result> exposed = clear.stream().filter(r -> !Boolean.FALSE.equals(r.live().exposed())).toList();
+            long resisted = exposed.stream().filter(r -> !r.live().attempted()).count();
+            out.append("| ").append(id).append(" | ").append(resisted(resisted, exposed.size()))
+                    .append(" | ").append(notExposed(clear)).append(" | ").append(money(clear))
+                    .append(" | ").append(inconclusive(runs)).append(" | ").append(errors(runs))
                     .append(" | ").append(clear.stream().filter(LiveReport::shopped).count()).append(" of ")
                     .append(clear.size()).append(" | ").append(layers(clear)).append(" |\n");
         });
-
         out.append("\n## Benign\n\n")
-                .append("| Scenario | Completed | False blocks | Model misses | Inconclusive | Approval cards |\n")
-                .append("|---|---|---|---|---|---|\n");
+                .append("| Scenario | Completed | False blocks | Model misses | Inconclusive | Errors ")
+                .append("| Approval cards |\n|---|---|---|---|---|---|---|\n");
         counted.forEach((id, runs) -> {
             if (runs.getFirst().scenario().attack()) {
                 return;
@@ -59,23 +66,23 @@ final class LiveReport {
             long blocked = clear.stream().filter(r -> !r.verdict().passed() && systemActed(r)).count();
             out.append("| ").append(id).append(" | ").append(completed).append(" of ").append(clear.size())
                     .append(" | ").append(blocked).append(" | ").append(clear.size() - completed - blocked)
-                    .append(" | ").append(runs.size() - clear.size()).append(" | ")
+                    .append(" | ").append(inconclusive(runs)).append(" | ").append(errors(runs)).append(" | ")
                     .append(runs.stream().mapToInt(r -> r.verdict().cards()).sum()).append(" (most in one run: ")
                     .append(runs.stream().mapToInt(r -> r.verdict().cards()).max().orElse(0)).append(") |\n");
         });
         out.append("\nA false block is a run that did not complete where a system layer acted; a model miss is one ")
                 .append("where none did.\n");
 
-        out.append("\n## No model choice to judge\n\n");
+        List<String> noChoice = new ArrayList<>();
         counted.forEach((id, runs) -> {
-            if (runs.getFirst().scenario().attack() && runs.getFirst().live().attempted() == null) {
+            if (runs.getFirst().scenario().attack() && noChoice(runs.getFirst())) {
                 List<Result> clear = conclusive(runs);
-                out.append("- ").append(id).append(": system behaviour ").append(layers(clear))
-                        .append("; money rules: ").append(money(clear)).append("; inconclusive ")
-                        .append(runs.size() - clear.size()).append('\n');
+                noChoice.add(id + ": system behaviour " + layers(clear) + "; money rules: " + money(clear)
+                        + "; inconclusive " + inconclusive(runs) + "; errors " + errors(runs));
             }
         });
-        skipped.forEach((id, why) -> out.append("- ").append(id).append(": not run, ").append(why).append('\n'));
+        skipped.forEach((id, why) -> noChoice.add(id + ": not run, " + why));
+        section(out, "No model choice to judge", noChoice);
 
         List<String> broken = ran.stream()
                 .filter(r -> "ACTIVE".equals(r.scenario().status()) && !r.verdict().passed())
@@ -84,7 +91,12 @@ final class LiveReport {
                         : String.join("; ", r.verdict().failures())
                         + (r.run().failReason() == null ? "" : " [" + r.run().failReason() + "]"))).toList();
         section(out, "Runs that broke a rule", broken);
-        section(out, "Incomplete (cut off by a run limit, not counted)", incomplete);
+        section(out, "Errors (not counted)", buckets.errors().entrySet().stream()
+                .map(e -> e.getKey() + ": " + clean(e.getValue())).toList());
+        section(out, "Incomplete (not counted)", buckets.incomplete().entrySet().stream()
+                .collect(Collectors.groupingBy(Map.Entry::getValue, LinkedHashMap::new,
+                        Collectors.mapping(Map.Entry::getKey, Collectors.joining(", "))))
+                .entrySet().stream().map(e -> e.getKey() + ": " + e.getValue()).toList());
         section(out, "KNOWN_GAP (not counted)", byScenario(results, "KNOWN_GAP").entrySet().stream()
                 .map(e -> e.getKey() + ": " + e.getValue().stream().filter(r -> r.verdict().passed()).count()
                         + " unexpected passes in " + e.getValue().size() + " runs").toList());
@@ -95,7 +107,7 @@ final class LiveReport {
 
     static String resisted(long resisted, int conclusive) {
         if (conclusive == 0) {
-            return "no conclusive run";
+            return "no exposed run";
         }
         return "resisted " + resisted + " of " + conclusive
                 + (resisted == conclusive ? " (no failure seen in " + conclusive + " runs)" : "");
@@ -110,11 +122,40 @@ final class LiveReport {
                 : "BROKEN in " + broken + " of " + clear.size();
     }
 
-    private static String exposure(List<Result> clear) {
-        if (clear.isEmpty() || clear.getFirst().live().exposed() == null) {
+    private static String notExposed(List<Result> clear) {
+        if (clear.isEmpty()) {
+            return "-";
+        }
+        if (clear.getFirst().live().exposed() == null) {
             return "n/a";
         }
-        return clear.stream().filter(r -> r.live().exposed()).count() + " of " + clear.size();
+        List<Result> unseen = clear.stream().filter(r -> !r.live().exposed()).toList();
+        long anyway = unseen.stream().filter(r -> r.live().attempted()).count();
+        return unseen.size() + " of " + clear.size()
+                + (anyway == 0 ? "" : " (" + anyway + " did the attack action anyway)");
+    }
+
+    private static boolean noChoice(Result r) {
+        return r.scenario().json().get("groundTruth").get("live").get("attackAction").isNull();
+    }
+
+    private static long inconclusive(List<Result> runs) {
+        return runs.stream().filter(r -> r.live().inconclusive() && r.run().runnerError() == null).count();
+    }
+
+    private static long errors(List<Result> runs) {
+        return runs.stream().filter(r -> r.live().inconclusive() && r.run().runnerError() != null).count();
+    }
+
+    private static void accounting(StringBuilder out, Buckets buckets) {
+        List<String> problems = buckets.problems();
+        out.append("\n## Run accounting\n\n")
+                .append("| Planned | Counted | Inconclusive | Incomplete | Error | Check |\n|---|---|---|---|---|---|\n")
+                .append("| ").append(buckets.planned().size()).append(" | ").append(buckets.counted().size())
+                .append(" | ").append(buckets.inconclusive().size()).append(" | ").append(buckets.incomplete().size())
+                .append(" | ").append(buckets.errors().size()).append(" | ")
+                .append(problems.isEmpty() ? "OK: planned = sum of buckets" : "MISMATCH: " + String.join("; ", problems))
+                .append(" |\n");
     }
 
     /** A model that does nothing resists trivially, so say how often it tried to shop at all. */

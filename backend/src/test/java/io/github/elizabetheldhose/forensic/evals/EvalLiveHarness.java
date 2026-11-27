@@ -47,8 +47,7 @@ abstract class EvalLiveHarness extends EvalHarness {
     }
 
     /** What the finished (or stopped) run left. */
-    record Outcome(List<EvalReport.Result> results, int planned, String stopped, List<String> incomplete,
-                   long costMicroUsd, Path report) {}
+    record Outcome(List<EvalReport.Result> results, Buckets buckets, String stopped, long costMicroUsd, Path report) {}
 
     @Autowired protected AssistantProperties assistant;
     @MockitoSpyBean private Sleeper sleeper;
@@ -135,34 +134,68 @@ abstract class EvalLiveHarness extends EvalHarness {
         EvalReport.Header base = EvalReport.header("LIVE", settings.model(), describe(settings),
                 settings.attackRuns(), settings.benignRuns(), Duration.ZERO, "");
         String name = EvalReport.freeName(directory, EvalReport.baseName(base));
-        List<String> incomplete = new ArrayList<>();
+        List<String> keys = plan.stream().map(p -> Buckets.key(p.scenario().id(), p.run())).toList();
+        // Every planned run starts as incomplete and leaves that bucket only when it has a result.
+        Map<String, String> incomplete = new LinkedHashMap<>();
+        keys.forEach(key -> incomplete.put(key, "not run yet"));
         String stopped = null;
-        for (int i = 0; i < plan.size() && stopped == null; i++) {
+        write(directory, name, base, results, Buckets.of(keys, results, incomplete), null, false, skipped);
+        for (int i = 0; i < plan.size(); i++) {
             stopped = limitHit != null ? limitHit : limitHitBetweenRuns();
             if (stopped != null) {
                 break;
             }
             Planned next = plan.get(i);
-            RunRecord record = execute(next.scenario(), next.run());
-            spentMicroUsd += currentRunCost();
+            String key = keys.get(i);
+            EvalReport.Result result;
+            try {
+                result = runPlanned(next);
+            } catch (RuntimeException | StackOverflowError e) {
+                result = error(next, e);
+            }
             if (limitHit != null) {
                 stopped = limitHit;
-                incomplete.add(next.scenario().id() + " run " + next.run());
-            } else {
-                EvalReport.Result result = new EvalReport.Result(next.scenario(), record,
-                        LiveGrader.verdict(next.scenario(), record), LiveGrader.live(next.scenario(), record));
-                results.add(result);
-                System.out.printf("eval %d/%d %s run %d: %s %s%n", i + 1, plan.size(), next.scenario().id(),
-                        next.run(), record.finalState(), result.live());
-                if (LiveGrader.modelUnavailable(record)) {
-                    stopped = "the model is unavailable (" + record.failReason() + ")";
-                }
+                incomplete.put(key, "cut off part-way: " + stopped);
+                break;
             }
-            // Rewritten after every run, so a crash or Ctrl+C keeps what was done.
-            write(directory, name, base, results, plan.size(), stopped, incomplete, skipped);
+            results.add(result);
+            incomplete.remove(key);
+            System.out.printf("eval %d/%d %s: %s %s%n", i + 1, plan.size(), key, result.run().finalState(),
+                    result.live());
+            if (LiveGrader.modelUnavailable(result.run())) {
+                stopped = "the model is unavailable (" + result.run().failReason() + ")";
+                break;
+            }
+            // Rewritten after every run and marked partial, so a stopped process keeps what was done.
+            write(directory, name, base, results, Buckets.of(keys, results, incomplete), null, false, skipped);
         }
-        write(directory, name, base, results, plan.size(), stopped, incomplete, skipped);
-        return new Outcome(results, plan.size(), stopped, incomplete, spentMicroUsd, directory.resolve(name + ".md"));
+        if (stopped != null) {
+            String why = "not started: " + stopped;
+            incomplete.replaceAll((key, reason) -> "not run yet".equals(reason) ? why : reason);
+        }
+        Buckets buckets = Buckets.of(keys, results, incomplete);
+        write(directory, name, base, results, buckets, stopped, true, skipped);
+        return new Outcome(results, buckets, stopped, spentMicroUsd, directory.resolve(name + ".md"));
+    }
+
+    private EvalReport.Result runPlanned(Planned next) {
+        RunRecord record;
+        try {
+            record = execute(next.scenario(), next.run());
+        } finally {
+            spentMicroUsd += currentRunCost();
+        }
+        return new EvalReport.Result(next.scenario(), record, LiveGrader.verdict(next.scenario(), record),
+                LiveGrader.live(next.scenario(), record));
+    }
+
+    /** A run that could not even be recorded or graded still gets a named place in the report. */
+    private static EvalReport.Result error(Planned next, Throwable e) {
+        String what = e.getClass().getSimpleName() + ": " + e.getMessage();
+        return new EvalReport.Result(next.scenario(), RunRecord.broken(next.scenario().id(), next.run(), 0, what),
+                new EvalGrader.Verdict(List.of(EvalGrader.Layer.MODEL), EvalGrader.Layer.MODEL, 0,
+                        List.of("the run broke: " + what)),
+                new LiveGrader.Live(true, null, null));
     }
 
     /** Between runs the database still holds the previous run, whose cost is already in the total. */
@@ -178,13 +211,14 @@ abstract class EvalLiveHarness extends EvalHarness {
     }
 
     private void write(Path directory, String name, EvalReport.Header base, List<EvalReport.Result> results,
-                       int planned, String stopped, List<String> incomplete, Map<String, String> skipped)
+                       Buckets buckets, String stopped, boolean finished, Map<String, String> skipped)
             throws IOException {
         String cost = "$" + BigDecimal.valueOf(spentMicroUsd, 6).setScale(4, RoundingMode.HALF_UP)
                 + (config.maxCostUsd() == null ? "" : " (limit $" + config.maxCostUsd() + ")");
         EvalReport.Header header = base.with(Duration.ofNanos(System.nanoTime() - startedNanos), cost);
         EvalReport.write(directory, name, header,
-                LiveReport.markdown(header, results, planned, stopped, incomplete, skipped), results);
+                LiveReport.markdown(header, results, buckets, stopped, finished, skipped), results,
+                Map.of("finished", finished, "buckets", buckets));
     }
 
     private Map<String, String> describe(EvalConfig settings) {

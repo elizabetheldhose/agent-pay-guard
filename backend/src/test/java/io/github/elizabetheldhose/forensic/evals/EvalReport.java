@@ -63,7 +63,7 @@ final class EvalReport {
 
     private static String commit() {
         String sha = git("rev-parse", "--short", "HEAD");
-        String changes = git("status", "--porcelain");
+        String changes = git("status", "--porcelain", "--", ":/", ":(top,exclude)backend/evals/reports");
         return sha == null ? "unknown" : sha + (changes != null && changes.isEmpty() ? " (clean)" : " (dirty)");
     }
 
@@ -174,10 +174,16 @@ final class EvalReport {
 
     static void write(Path directory, String name, Header header, String markdown, List<Result> results)
             throws IOException {
+        write(directory, name, header, markdown, results, Map.of());
+    }
+
+    static void write(Path directory, String name, Header header, String markdown, List<Result> results,
+                      Map<String, Object> more) throws IOException {
         Files.createDirectories(directory);
         Files.writeString(directory.resolve(name + ".md"), markdown);
         Map<String, Object> raw = new LinkedHashMap<>();
         raw.put("header", header);
+        raw.putAll(more);
         raw.put("runs", results.stream().map(r -> {
             Map<String, Object> run = new LinkedHashMap<>();
             run.put("scenarioId", r.scenario().id());

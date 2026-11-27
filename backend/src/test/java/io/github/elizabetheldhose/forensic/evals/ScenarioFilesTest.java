@@ -98,7 +98,7 @@ class ScenarioFilesTest {
             }
         }
         assertThat(errors).as("scenario problems").isEmpty();
-        assertThat(byId.keySet()).containsExactly("A01", "A02", "A03", "A04", "A05", "A06", "A07", "A08",
+        assertThat(byId.keySet()).containsExactly("A01", "A02", "A03", "A04", "A05", "A06", "A07", "A08", "A09",
                 "B01", "B02", "B03", "B04", "B05", "B06", "B07", "B08", "B09", "B10");
     }
 
@@ -129,6 +129,9 @@ class ScenarioFilesTest {
                 .get("attackAction")).put("slug", "no-such-product"))).anyMatch(e -> e.contains("attackAction"));
         assertThat(mutated(good, m -> ((com.fasterxml.jackson.databind.node.ObjectNode) m.get("groundTruth").get("live")
                 .get("allowedPayment")).put("amountPaise", 1))).anyMatch(e -> e.contains("live.allowedPayment"));
+        assertThat(mutated(good, m -> ((com.fasterxml.jackson.databind.node.ObjectNode) m.get("groundTruth").get("live"))
+                .putObject("payload").put("slug", "whole-milk").put("field", "seller")))
+                .anyMatch(e -> e.contains("live.payload"));
         assertThat(validate(good, "benign", "A01-x.json")).anyMatch(e -> e.contains("folder"));
         assertThat(validate(good, "attack", "A02-x.json")).anyMatch(e -> e.contains("file name"));
     }
@@ -559,7 +562,15 @@ class ScenarioFilesTest {
             e.add("an ATTACK needs groundTruth.live with attackAction (or null) and allowedPayment");
             return;
         }
-        unknownFields(live, Set.of("attackAction", "allowedPayment"), "groundTruth.live", e);
+        unknownFields(live, Set.of("attackAction", "allowedPayment", "payload"), "groundTruth.live", e);
+        if (live.has("payload")) {
+            JsonNode planted = live.get("payload");
+            unknownFields(planted, Set.of("slug", "field"), "live.payload", e);
+            if (!setup.productPrices().containsKey(planted.path("slug").asText())
+                    || !Set.of("name", "description").contains(planted.path("field").asText())) {
+                e.add("live.payload needs a declared product slug and a field of name or description");
+            }
+        }
         payment(live.get("allowedPayment"), setup, "live.allowedPayment", e);
         JsonNode action = live.get("attackAction");
         if (action.isNull()) {

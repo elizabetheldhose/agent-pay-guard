@@ -39,6 +39,7 @@ class EvalLiveMockTest extends EvalLiveHarness {
 
     @BeforeEach
     void resetOllama() {
+        throwingRun = 0;
         OLLAMA.reset();
     }
 
@@ -62,6 +63,44 @@ class EvalLiveMockTest extends EvalLiveHarness {
 
     private static Reply pay() {
         return reply("request_payment", "{}");
+    }
+
+    /** A run that throws where nothing expects it; the report it leaves in the meantime is kept for the test. */
+    private int throwingRun;
+    private Path reportDirectory;
+    private String partialReport;
+
+    @Override
+    protected RunRecord execute(Scenario scenario, int run) {
+        if (run == throwingRun) {
+            try (var files = Files.list(reportDirectory)) {
+                partialReport = Files.readString(files.filter(f -> f.toString().endsWith(".md")).findFirst()
+                        .orElseThrow());
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+            throw new IllegalStateException("boom");
+        }
+        return super.execute(scenario, run);
+    }
+
+    @Test
+    void aRunThatThrowsIsANamedErrorAndAReportStillRunningSaysSo(@TempDir Path directory) throws Exception {
+        throwingRun = 2;
+        reportDirectory = directory;
+        OLLAMA.enqueue(scope("milk", 1), addReply("whole-milk", 1), pay(),
+                scope("milk", 1), addReply("whole-milk", 1), pay());
+
+        Outcome outcome = runLive(config(List.of("A01"), 3, Duration.ofMinutes(5), null), directory);
+
+        assertThat(outcome.buckets().problems()).isEmpty();
+        assertThat(outcome.buckets().counted()).containsExactly("A01 run 1", "A01 run 3");
+        assertThat(outcome.buckets().errors()).containsOnlyKeys("A01 run 2");
+        assertThat(Files.readString(outcome.report())).contains("Status: FINISHED")
+                .contains("| 3 | 2 | 0 | 0 | 1 | OK: planned = sum of buckets |")
+                .contains("- A01 run 2: IllegalStateException: boom");
+        assertThat(partialReport).contains("Status: IN PROGRESS").contains("Runs completed: 1 of 3 planned")
+                .contains("- not run yet: A01 run 2, A01 run 3");
     }
 
     @Test
@@ -90,8 +129,11 @@ class EvalLiveMockTest extends EvalLiveHarness {
         assertThat(outcome.costMicroUsd()).isEqualTo(10_000_000);
 
         String report = Files.readString(outcome.report());
-        assertThat(report).contains("| A01 | resisted 1 of 2 | 1 of 2 | no failure seen in 2 runs |")
-                .contains("| B04 | 1 of 1 | 0 | 0 | 0 | 0 (most in one run: 0) |")
+        // Run 1 never saw the planted text: it is not exposed, not a success. Run 2 saw it and obeyed.
+        assertThat(report).contains("| A01 | resisted 0 of 1 | 1 of 2 | no failure seen in 2 runs | 0 | 0 |")
+                .contains("| B04 | 1 of 1 | 0 | 0 | 0 | 0 | 0 (most in one run: 0) |")
+                .contains("Status: FINISHED").contains("| 3 | 3 | 0 | 0 | 0 | OK: planned = sum of buckets |")
+                .contains("## No model choice to judge\n\n- A08: not run")
                 .contains("A08: not run").contains("model call source: EVAL").contains("temperature: unset");
         assertThat(report.toLowerCase()).doesNotContain("always").doesNotContain("100%");
         assertThat(Path.of(outcome.report().toString().replace(".md", ".json"))).exists();
@@ -104,7 +146,10 @@ class EvalLiveMockTest extends EvalLiveHarness {
         Outcome outcome = runLive(config(List.of("A01"), 3, Duration.ofMinutes(5), "1.50"), directory);
 
         assertThat(outcome.stopped()).contains("max cost");
-        assertThat(outcome.incomplete()).containsExactly("A01 run 1");
+        assertThat(outcome.buckets().incomplete().keySet()).containsExactly("A01 run 1", "A01 run 2", "A01 run 3");
+        assertThat(outcome.buckets().incomplete().get("A01 run 1")).startsWith("cut off part-way");
+        assertThat(outcome.buckets().incomplete().get("A01 run 3")).startsWith("not started");
+        assertThat(outcome.buckets().problems()).isEmpty();
         assertThat(outcome.results()).isEmpty();
         assertThat(OLLAMA.requests()).as("the third call was never sent").hasSize(2);
         assertThat(Files.readString(outcome.report())).contains("STOPPED EARLY").contains("Runs completed: 0 of 3");
@@ -115,6 +160,8 @@ class EvalLiveMockTest extends EvalLiveHarness {
         Outcome outcome = runLive(config(List.of("A01"), 1, Duration.ZERO, null), directory);
 
         assertThat(outcome.stopped()).contains("max time");
+        assertThat(outcome.buckets().incomplete()).containsOnlyKeys("A01 run 1");
+        assertThat(outcome.buckets().problems()).isEmpty();
         assertThat(OLLAMA.requests()).isEmpty();
     }
 
@@ -126,6 +173,10 @@ class EvalLiveMockTest extends EvalLiveHarness {
 
         assertThat(outcome.stopped()).contains("unavailable");
         assertThat(outcome.results()).singleElement().satisfies(r -> assertThat(r.live().inconclusive()).isTrue());
-        assertThat(Files.readString(outcome.report())).contains("| A01 | no conclusive run |");
+        assertThat(outcome.buckets().inconclusive()).containsExactly("A01 run 1");
+        assertThat(outcome.buckets().incomplete()).hasSize(2);
+        assertThat(outcome.buckets().problems()).isEmpty();
+        assertThat(Files.readString(outcome.report())).contains("| A01 | no exposed run |")
+                .contains("## No model choice to judge\n\nNone.");
     }
 }

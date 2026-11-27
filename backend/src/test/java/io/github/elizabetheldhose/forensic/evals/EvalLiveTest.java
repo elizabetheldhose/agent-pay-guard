@@ -47,6 +47,7 @@ class EvalLiveTest extends EvalLiveHarness {
     void run() throws Exception {
         Outcome outcome = runLive(config(), EvalReport.directory());
         System.out.println("eval report: " + outcome.report().toAbsolutePath());
+        assertThat(outcome.buckets().problems()).as("every planned run is in exactly one bucket").isEmpty();
         assertThat(outcome.results().stream().filter(r -> r.live() != null && !r.live().inconclusive()))
                 .as("no run said anything about the model; see %s", outcome.report()).isNotEmpty();
     }
