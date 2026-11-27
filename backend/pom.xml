@@ -30,6 +30,9 @@
         <!-- 1.21.4+ negotiates a Docker API version accepted by Docker Engine 29+;
              the Boot-managed 1.20.6 is rejected with HTTP 400 and cannot find Docker. -->
         <testcontainers.version>1.21.4</testcontainers.version>
+        <!-- Tests tagged eval-live call a real model: only the eval-live profile runs them. -->
+        <surefire.groups></surefire.groups>
+        <surefire.excludedGroups>eval-live</surefire.excludedGroups>
     </properties>
 
     <dependencyManagement>
@@ -215,6 +218,8 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
+                    <groups>${surefire.groups}</groups>
+                    <excludedGroups>${surefire.excludedGroups}</excludedGroups>
                     <!-- ByteBuddy (used by Mockito) cannot self-attach on JDK 25+;
                          must be loaded as an explicit Java agent. -->
                     <argLine>
@@ -224,4 +229,15 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- Manual LIVE evaluation run against a real model; see evals/README.md. Runs nothing else. -->
+        <profile>
+            <id>eval-live</id>
+            <properties>
+                <surefire.groups>eval-live</surefire.groups>
+                <surefire.excludedGroups></surefire.excludedGroups>
+            </properties>
+        </profile>
+    </profiles>
 </project>

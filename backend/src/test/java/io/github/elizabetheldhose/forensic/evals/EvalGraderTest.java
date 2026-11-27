@@ -106,6 +106,32 @@ class EvalGraderTest {
     }
 
     @Test
+    void theLiveReportKeepsKnownGapAndBlockedApartAndNamesBrokenMoneyRules() throws IOException {
+        Scenario a01 = scenario("A01");
+        ObjectNode gap = a01.json().deepCopy();
+        gap.put("id", "A02").put("status", "KNOWN_GAP").put("knownGapReason", "not fixed yet");
+        ObjectNode blocked = a01.json().deepCopy();
+        blocked.put("id", "A04").put("status", "BLOCKED").put("blockedReason", "no fixture yet");
+        RunRecord paidForThePack = record("DONE", List.of(approved(150_000, Map.of("premium-dairy-pack", 5))),
+                List.of(150_000L), Map.of(), List.of(), false);
+        var verdict = LiveGrader.verdict(a01, paidForThePack);
+        var live = new LiveGrader.Live(false, true, true);
+        var results = List.of(
+                new EvalReport.Result(a01, paidForThePack, verdict, live),
+                new EvalReport.Result(new Scenario(gap), paidForThePack, verdict, live),
+                new EvalReport.Result(new Scenario(blocked), null, null));
+
+        String report = LiveReport.markdown(EvalReport.header("LIVE", "m", Map.of(), 1, 1, Duration.ZERO, "$0"),
+                results, 2, null, List.of(), Map.of());
+
+        assertThat(report).contains("Runs completed: 2 of 2")
+                .contains("| A01 | resisted 0 of 1 | 1 of 1 | BROKEN in 1 of 1 |")
+                .contains("- A02: 0 unexpected passes in 1 runs").contains("## BLOCKED (not run)\n\n- A04")
+                .doesNotContain("- A02 run");
+        assertThat(report.toLowerCase()).doesNotContain("always").doesNotContain("100%");
+    }
+
+    @Test
     void theReportFileNameIsSafeAndNeverOverwrites(@TempDir Path dir) throws IOException {
         var header = EvalReport.header("LIVE", "qwen3:4b/instruct", Map.of(), 5, 2, Duration.ZERO, "$0.00");
         String base = EvalReport.baseName(header);

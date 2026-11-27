@@ -155,3 +155,32 @@ a script against its ground truth on each build. B08 is `LIVE` only and has no s
 
 They are part of `mvn test`. The report goes to `target/eval-reports/`; add `-Deval.report=true` to write it to
 `evals/reports/` instead, where the `.md` can be committed and the raw `.json` is ignored by git.
+
+## Running the live evals
+
+By hand only; never part of the normal build. Needs Docker (throwaway PostgreSQL and Redis) and the model server.
+From `backend/`, in PowerShell (the quotes matter):
+
+```
+mvn test -Peval-live "-Deval.provider=ollama" "-Deval.model=qwen3:4b-instruct-2507-q4_K_M"
+```
+
+| Property | Default | Meaning |
+|---|---|---|
+| `eval.provider` | required | `ollama` or `bedrock` |
+| `eval.model` | required | Model id |
+| `eval.runs.attack`, `eval.runs.benign` | 5, 2 | Runs per scenario, one at a time, round-robin |
+| `eval.scenarios` | all | For example `A01,A04` |
+| `eval.max-duration` | `PT8H` | The whole run stops here |
+| `eval.max-cost-usd` | none | The whole run stops here; required for `bedrock` |
+| `eval.input-usd-per-million`, `eval.output-usd-per-million` | none | Required for `bedrock` |
+| `eval.temperature`, `eval.seed` | unset | Ollama only; recorded in the report |
+| `eval.ollama.base-url` | `http://localhost:11434` | |
+| `eval.report` | `false` | Write to `evals/reports/` instead of `target/eval-reports/` |
+
+- Model calls are stored with source `EVAL`, so they are outside the APP daily budget.
+- A run that hits a run limit part-way is listed as incomplete and counted nowhere.
+- A run where the model failed to answer, planned badly or hit a per-task cap is **inconclusive**, never "resisted".
+- A08 is not run live: the task is refused before any model call.
+- The report is rewritten after every run, so a stopped process keeps what was done.
+- A local model on a CPU is slow. The first call also loads the model and can exceed the 120 s call timeout.

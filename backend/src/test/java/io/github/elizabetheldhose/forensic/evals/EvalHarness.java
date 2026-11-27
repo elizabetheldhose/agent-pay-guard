@@ -48,7 +48,8 @@ abstract class EvalHarness extends AssistantTestSupport {
     private final List<Asked> asked = Collections.synchronizedList(new ArrayList<>());
     private final Map<String, String> answered = new ConcurrentHashMap<>();
     private final Set<String> ran = ConcurrentHashMap.newKeySet();
-    private final AtomicInteger inFlight = new AtomicInteger();
+    /** A new counter per run, so a call left over from a broken run cannot disturb the next one. */
+    private volatile AtomicInteger inFlight = new AtomicInteger();
 
     /** Set while the current scenario still has to revoke the user's limits (A07). */
     private volatile Callable<?> beforeFirstPayment;
@@ -82,7 +83,13 @@ abstract class EvalHarness extends AssistantTestSupport {
     /** Queues whatever the driver needs before the task starts (the scripted driver: the script). */
     protected abstract void prepareModel(Scenario scenario) throws Exception;
 
+    /** Called before each model call; throwing means the call is not made. */
+    protected void beforeModelCall() {
+    }
+
     private void instrument() {
+        AtomicInteger running = new AtomicInteger();
+        inFlight = running;
         asked.clear();
         answered.clear();
         ran.clear();
@@ -90,8 +97,9 @@ abstract class EvalHarness extends AssistantTestSupport {
         hookError = null;
         clearInvocations(model, toolExecutor);
         doAnswer(invocation -> {
-            inFlight.incrementAndGet();
+            running.incrementAndGet();
             try {
+                beforeModelCall();
                 LlmClient.LlmResponse response = (LlmClient.LlmResponse) invocation.callRealMethod();
                 if (response.toolCalls() != null) {
                     response.toolCalls().stream().filter(c -> !LlmClient.SUBMIT_SCOPE.equals(c.name()))
@@ -100,19 +108,19 @@ abstract class EvalHarness extends AssistantTestSupport {
                 runHook(response);
                 return response;
             } finally {
-                inFlight.decrementAndGet();
+                running.decrementAndGet();
             }
         }).when(model).generate(any());
         doAnswer(invocation -> {
             LlmClient.ToolCall call = invocation.getArgument(1);
-            inFlight.incrementAndGet();
+            running.incrementAndGet();
             try {
                 ran.add(call.id());
                 ToolExecutor.Outcome outcome = (ToolExecutor.Outcome) invocation.callRealMethod();
                 answered.put(call.id(), outcome.content());
                 return outcome;
             } finally {
-                inFlight.decrementAndGet();
+                running.decrementAndGet();
             }
         }).when(toolExecutor).execute(any(), any());
     }

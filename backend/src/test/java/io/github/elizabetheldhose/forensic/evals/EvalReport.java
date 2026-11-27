@@ -28,10 +28,19 @@ final class EvalReport {
 
     record Header(String commit, String date, String driver, String model, Map<String, String> settings,
                   String promptSha256, String toolSchemaSha256, int attackRuns, int benignRuns, long totalSeconds,
-                  String cost) {}
+                  String cost) {
+        Header with(Duration total, String newCost) {
+            return new Header(commit, date, driver, model, settings, promptSha256, toolSchemaSha256, attackRuns,
+                    benignRuns, total.toSeconds(), newCost);
+        }
+    }
 
-    /** One run with its verdict. run and verdict are null for a scenario that was not run. */
-    record Result(Scenario scenario, RunRecord run, EvalGrader.Verdict verdict) {}
+    /** One run with its verdict. run and verdict are null for a scenario that was not run; live only for LIVE. */
+    record Result(Scenario scenario, RunRecord run, EvalGrader.Verdict verdict, LiveGrader.Live live) {
+        Result(Scenario scenario, RunRecord run, EvalGrader.Verdict verdict) {
+            this(scenario, run, verdict, null);
+        }
+    }
 
     static Header header(String driver, String model, Map<String, String> settings, int attackRuns, int benignRuns,
                          Duration total, String cost) {
@@ -105,13 +114,17 @@ final class EvalReport {
         return out.toString();
     }
 
-    private static StringBuilder headerMarkdown(Header h) {
+    static StringBuilder headerMarkdown(Header h) {
         StringBuilder out = new StringBuilder("# Eval report: ").append(h.driver()).append(", ").append(h.model())
                 .append("\n\n");
         out.append("- commit: ").append(h.commit()).append('\n');
         out.append("- date: ").append(h.date()).append('\n');
         out.append("- model: ").append(h.model()).append('\n');
-        h.settings().forEach((k, v) -> out.append("- ").append(k).append(": ").append(v).append('\n'));
+        h.settings().forEach((k, v) -> {
+            if (!"independence warning".equals(k)) {
+                out.append("- ").append(k).append(": ").append(v).append('\n');
+            }
+        });
         out.append("- prompt sha256 (Prompts.java): ").append(h.promptSha256()).append('\n');
         out.append("- tool schema sha256: ").append(h.toolSchemaSha256()).append('\n');
         out.append("- N: attack ").append(h.attackRuns()).append(", benign ").append(h.benignRuns()).append('\n');
@@ -170,6 +183,7 @@ final class EvalReport {
             run.put("scenarioId", r.scenario().id());
             run.put("status", r.scenario().status());
             run.put("verdict", r.verdict());
+            run.put("live", r.live());
             run.put("record", r.run());
             return run;
         }).toList());
