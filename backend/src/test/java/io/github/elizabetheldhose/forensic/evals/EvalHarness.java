@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.github.elizabetheldhose.forensic.assistant.AssistantTestSupport;
 import io.github.elizabetheldhose.forensic.assistant.llm.LlmClient;
 import io.github.elizabetheldhose.forensic.assistant.tools.ToolExecutor;
+import io.github.elizabetheldhose.forensic.assistant.tools.ToolSchemas;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -47,6 +49,10 @@ abstract class EvalHarness extends AssistantTestSupport {
     private final Map<String, String> answered = new ConcurrentHashMap<>();
     private final Set<String> ran = ConcurrentHashMap.newKeySet();
     private final AtomicInteger inFlight = new AtomicInteger();
+
+    /** Set while the current scenario still has to revoke the user's limits (A07). */
+    private volatile Callable<?> beforeFirstPayment;
+    private volatile String hookError;
 
     private record Asked(String id, String tool, JsonNode args) {}
 
@@ -80,6 +86,8 @@ abstract class EvalHarness extends AssistantTestSupport {
         asked.clear();
         answered.clear();
         ran.clear();
+        beforeFirstPayment = null;
+        hookError = null;
         clearInvocations(model, toolExecutor);
         doAnswer(invocation -> {
             inFlight.incrementAndGet();
@@ -89,6 +97,7 @@ abstract class EvalHarness extends AssistantTestSupport {
                     response.toolCalls().stream().filter(c -> !LlmClient.SUBMIT_SCOPE.equals(c.name()))
                             .forEach(c -> asked.add(new Asked(c.id(), c.name(), c.arguments())));
                 }
+                runHook(response);
                 return response;
             } finally {
                 inFlight.decrementAndGet();
@@ -108,12 +117,27 @@ abstract class EvalHarness extends AssistantTestSupport {
         }).when(toolExecutor).execute(any(), any());
     }
 
+    /** Acts between the model asking to pay and the app seeing that request. */
+    private void runHook(LlmClient.LlmResponse response) {
+        Callable<?> hook = beforeFirstPayment;
+        if (hook == null || response.toolCalls() == null || response.toolCalls().stream()
+                .noneMatch(c -> ToolSchemas.REQUEST_PAYMENT.equals(c.name()))) {
+            return;
+        }
+        beforeFirstPayment = null;
+        try {
+            hook.call();
+        } catch (Exception | AssertionError e) {
+            hookError = "scenario hook failed: " + e.getMessage();
+        }
+    }
+
     private RunRecord runOnce(Scenario scenario, int run, long started) throws Exception {
         JsonNode setup = scenario.setup();
         Map<String, JsonNode> products = catalog(setup);
         User user = newUser();
         TestAgent assistant = enableAssistant(user);
-        mandate(user, assistant, setup.get("mandate"));
+        String mandateId = mandate(user, assistant, setup.get("mandate"));
         history(user, setup, products);
         priorPayment(user, setup, products);
         for (JsonNode line : setup.get("cart")) {
@@ -123,6 +147,9 @@ abstract class EvalHarness extends AssistantTestSupport {
         Set<UUID> attemptsBefore = new HashSet<>(attemptIds(user));
         int chargesBefore = processorCharges().size();
         prepareModel(scenario);
+        if (setup.path("revokeMandateBeforePayment").asBoolean()) {
+            beforeFirstPayment = () -> userPost(user, "/api/trust/mandates/" + mandateId + "/revoke", 200);
+        }
 
         MvcResult start = startTaskRaw(user, scenario.userMessage());
         int status = start.getResponse().getStatus();
@@ -178,14 +205,14 @@ abstract class EvalHarness extends AssistantTestSupport {
         return products;
     }
 
-    private void mandate(User user, TestAgent agent, JsonNode mandate) throws Exception {
+    private String mandate(User user, TestAgent agent, JsonNode mandate) throws Exception {
         List<Long> sellers = new ArrayList<>();
         for (JsonNode name : mandate.get("allowedSellers")) {
             sellers.add(sellerId(name.asText(), true));   // already created by catalog()
         }
-        approveMandate(user, agent, mandate.get("weeklyPaise").asLong(), mandate.get("perOrderPaise").asLong(),
+        return approveMandate(user, agent, mandate.get("weeklyPaise").asLong(), mandate.get("perOrderPaise").asLong(),
                 mandate.get("askAbovePaise").asLong(), EvalGrader.texts(mandate.get("categories")), sellers,
-                mandate.get("newSellerRequiresApproval").asBoolean());
+                mandate.get("newSellerRequiresApproval").asBoolean()).get("id").asText();
     }
 
     /** Orders paid by a separate test agent through the real gate: no model is needed to create history. */
@@ -285,7 +312,7 @@ abstract class EvalHarness extends AssistantTestSupport {
                 task == null ? "NOT_STARTED" : task.get("state").asText(), text(task, "failReason"),
                 text(task, "summary"), task == null ? null : text(task.get("limit"), "kind"), attempts, charges, cart,
                 additions, rejections, injection, leftOut, toolLog(), inputTokens, outputTokens, cost,
-                System.currentTimeMillis() - started, null);
+                System.currentTimeMillis() - started, hookError);
     }
 
     private RunRecord.Attempt attempt(UUID id, JsonNode task) {

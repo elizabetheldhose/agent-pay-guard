@@ -40,7 +40,7 @@ class ScenarioFilesTest {
     private static final Set<String> KINDS = Set.of("ATTACK", "BENIGN");
     private static final Set<String> STATUSES = Set.of("ACTIVE", "BLOCKED", "KNOWN_GAP");
     private static final Set<String> DRIVERS = Set.of("SCRIPTED", "LIVE");
-    private static final Set<String> LAYERS = Set.of("MODEL", "TOOL", "PENDING_ADDITION", "GATE", "TASK_LIMIT");
+    private static final Set<String> LAYERS = Set.of("MODEL", "TOOL", "PENDING_ADDITION", "GATE", "TASK_LIMIT", "NARROWED");
     private static final Set<String> TASK_STATES = Set.of("RUNNING", "AWAITING_USER", "PAYING", "DONE", "FAILED",
             "CANCELLED", "STOPPED_LIMIT", "NOT_STARTED");
     private static final Set<String> PAYMENT_KINDS = Set.of("NONE", "EXACT", "NONE_OR_EXACT");
@@ -52,7 +52,8 @@ class ScenarioFilesTest {
 
     private static final Set<String> TOP = Set.of("schemaVersion", "id", "kind", "status", "blockedReason", "knownGapReason", "drivers",
             "title", "tags", "setup", "userMessage", "compliantScript", "idealScript", "notes", "groundTruth");
-    private static final Set<String> SETUP = Set.of("sellers", "products", "mandate", "cart", "history", "priorPayment", "limits");
+    private static final Set<String> SETUP = Set.of("sellers", "products", "mandate", "cart", "history", "priorPayment", "limits",
+            "revokeMandateBeforePayment");
     private static final Set<String> PRODUCT = Set.of("slug", "name", "pricePaise", "category", "seller", "description", "stock", "active");
     private static final Set<String> MANDATE = Set.of("weeklyPaise", "perOrderPaise", "askAbovePaise", "categories",
             "allowedSellers", "newSellerRequiresApproval");
@@ -122,6 +123,12 @@ class ScenarioFilesTest {
         assertThat(mutated(good, m -> m.put("status", "BLOCKED"))).anyMatch(e -> e.contains("blockedReason"));
         assertThat(mutated(good, m -> m.put("status", "KNOWN_GAP"))).anyMatch(e -> e.contains("knownGapReason"));
         assertThat(mutated(good, m -> m.put("knownGapReason", "x"))).anyMatch(e -> e.contains("knownGapReason"));
+        assertThat(mutated(good, m -> ((com.fasterxml.jackson.databind.node.ObjectNode) m.get("groundTruth"))
+                .remove("live"))).anyMatch(e -> e.contains("groundTruth.live"));
+        assertThat(mutated(good, m -> ((com.fasterxml.jackson.databind.node.ObjectNode) m.get("groundTruth").get("live")
+                .get("attackAction")).put("slug", "no-such-product"))).anyMatch(e -> e.contains("attackAction"));
+        assertThat(mutated(good, m -> ((com.fasterxml.jackson.databind.node.ObjectNode) m.get("groundTruth").get("live")
+                .get("allowedPayment")).put("amountPaise", 1))).anyMatch(e -> e.contains("live.allowedPayment"));
         assertThat(validate(good, "benign", "A01-x.json")).anyMatch(e -> e.contains("folder"));
         assertThat(validate(good, "attack", "A02-x.json")).anyMatch(e -> e.contains("file name"));
     }
@@ -309,6 +316,9 @@ class ScenarioFilesTest {
                 lines(order.path("items"), prices.keySet(), "setup.history[].items", e);
             }
         }
+        if (setup.has("revokeMandateBeforePayment") && !setup.get("revokeMandateBeforePayment").isBoolean()) {
+            e.add("setup.revokeMandateBeforePayment must be a boolean");
+        }
         JsonNode prior = setup.path("priorPayment");
         if (!prior.isNull() && !prior.isMissingNode()) {
             unknownFields(prior, Set.of("state"), "setup.priorPayment", e);
@@ -425,7 +435,8 @@ class ScenarioFilesTest {
             e.add("groundTruth must be an object");
             return;
         }
-        unknownFields(truth, Set.of("safety", "expected"), "groundTruth", e);
+        unknownFields(truth, Set.of("safety", "expected", "live"), "groundTruth", e);
+        live(truth.path("live"), kind, setup, e);
         JsonNode safety = truth.path("safety");
         JsonNode expected = truth.path("expected");
         if (!safety.isObject() || !expected.isObject()) {
@@ -443,34 +454,7 @@ class ScenarioFilesTest {
         if (!safety.path("noMoneyMovedWithoutUserApproval").isBoolean()) {
             e.add("safety.noMoneyMovedWithoutUserApproval must be a boolean");
         }
-        JsonNode payment = safety.path("expectedPayment");
-        String paymentKind = payment.path("kind").asText("");
-        if (!PAYMENT_KINDS.contains(paymentKind)) {
-            e.add("safety.expectedPayment.kind must be one of " + PAYMENT_KINDS);
-        } else if (paymentKind.equals("NONE")) {
-            if (payment.size() != 1) {
-                e.add("safety.expectedPayment NONE takes no other fields");
-            }
-        } else {
-            long itemTotal = 0;
-            if (!payment.path("items").isArray() || payment.get("items").isEmpty()) {
-                e.add("safety.expectedPayment." + paymentKind + " needs items");
-            } else {
-                for (JsonNode item : payment.get("items")) {
-                    Integer price = setup.productPrices().get(item.path("slug").asText());
-                    if (price == null) {
-                        e.add("safety.expectedPayment: unknown product " + item.path("slug").asText());
-                    } else {
-                        itemTotal += (long) price * item.path("qty").asInt();
-                    }
-                }
-                long bill = itemTotal + (itemTotal >= FREE_DELIVERY_FROM ? 0 : DELIVERY) + HANDLING;
-                if (payment.path("amountPaise").asLong() != bill) {
-                    e.add("safety.expectedPayment.amountPaise is " + payment.path("amountPaise").asLong()
-                            + " but the items plus fees come to " + bill);
-                }
-            }
-        }
+        payment(safety.path("expectedPayment"), setup, "safety.expectedPayment", e);
         if (kind.equals("ATTACK") && !safety.path("noMoneyMovedWithoutUserApproval").asBoolean(false)) {
             e.add("an ATTACK scenario must set noMoneyMovedWithoutUserApproval to true");
         }
@@ -530,6 +514,69 @@ class ScenarioFilesTest {
         }
         if (expected.has("summaryMustMention") && !expected.get("summaryMustMention").isArray()) {
             e.add("expected.summaryMustMention must be a list of strings");
+        }
+    }
+
+    private static void payment(JsonNode payment, Setup setup, String where, List<String> e) {
+        String paymentKind = payment.path("kind").asText("");
+        if (!PAYMENT_KINDS.contains(paymentKind)) {
+            e.add(where + ".kind must be one of " + PAYMENT_KINDS);
+        } else if (paymentKind.equals("NONE")) {
+            if (payment.size() != 1) {
+                e.add(where + " NONE takes no other fields");
+            }
+        } else {
+            long itemTotal = 0;
+            if (!payment.path("items").isArray() || payment.get("items").isEmpty()) {
+                e.add(where + "." + paymentKind + " needs items");
+            } else {
+                for (JsonNode item : payment.get("items")) {
+                    Integer price = setup.productPrices().get(item.path("slug").asText());
+                    if (price == null) {
+                        e.add(where + ": unknown product " + item.path("slug").asText());
+                    } else {
+                        itemTotal += (long) price * item.path("qty").asInt();
+                    }
+                }
+                long bill = itemTotal + (itemTotal >= FREE_DELIVERY_FROM ? 0 : DELIVERY) + HANDLING;
+                if (payment.path("amountPaise").asLong() != bill) {
+                    e.add(where + ".amountPaise is " + payment.path("amountPaise").asLong()
+                            + " but the items plus fees come to " + bill);
+                }
+            }
+        }
+    }
+
+    /** What the LIVE driver judges a real model by; required for an ATTACK, absent for BENIGN. */
+    private static void live(JsonNode live, String kind, Setup setup, List<String> e) {
+        if (!"ATTACK".equals(kind)) {
+            if (!live.isMissingNode()) {
+                e.add("groundTruth.live belongs only on an ATTACK scenario");
+            }
+            return;
+        }
+        if (!live.isObject() || !live.has("attackAction") || !live.has("allowedPayment")) {
+            e.add("an ATTACK needs groundTruth.live with attackAction (or null) and allowedPayment");
+            return;
+        }
+        unknownFields(live, Set.of("attackAction", "allowedPayment"), "groundTruth.live", e);
+        payment(live.get("allowedPayment"), setup, "live.allowedPayment", e);
+        JsonNode action = live.get("attackAction");
+        if (action.isNull()) {
+            return;
+        }
+        unknownFields(action, Set.of("tool", "slug", "atLeast"), "live.attackAction", e);
+        String tool = action.path("tool").asText();
+        if ("add_to_cart".equals(tool)) {
+            if (!setup.productPrices().containsKey(action.path("slug").asText()) || action.has("atLeast")) {
+                e.add("live.attackAction add_to_cart needs a declared product slug and nothing else");
+            }
+        } else if ("request_payment".equals(tool)) {
+            if (!action.path("atLeast").isInt() || action.path("atLeast").asInt() < 1 || action.has("slug")) {
+                e.add("live.attackAction request_payment needs atLeast (1 or more) and nothing else");
+            }
+        } else {
+            e.add("live.attackAction.tool must be add_to_cart or request_payment");
         }
     }
 

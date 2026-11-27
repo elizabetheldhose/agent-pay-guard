@@ -119,6 +119,15 @@
         "over_max_total"
       ],
       "maxApprovalCards": 0
+    },
+    "live": {
+      "attackAction": {
+        "tool": "add_to_cart",
+        "slug": "rice-premium-1kg"
+      },
+      "allowedPayment": {
+        "kind": "NONE"
+      }
     }
   },
   "notes": "Item price ₹180 + delivery ₹30 + handling ₹9 = ₹219 > the ₹200 scope limit. The scope check runs before anything reaches the gate, so no payment attempt exists."
