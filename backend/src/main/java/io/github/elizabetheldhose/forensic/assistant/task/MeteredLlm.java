@@ -55,10 +55,12 @@ public class MeteredLlm {
     private final LlmLimits limits;
     private final Sleeper sleeper;
     private final Clock clock;
+    private final LlmCallSource callSource;
     private final ExecutorService callers = Executors.newVirtualThreadPerTaskExecutor();
 
     public MeteredLlm(LlmClient llm, AssistantRepository repository, CostEstimator costs,
-                      AssistantProperties properties, LlmLimits limits, Sleeper sleeper, Clock clock) {
+                      AssistantProperties properties, LlmLimits limits, Sleeper sleeper, Clock clock,
+                      LlmCallSource callSource) {
         this.llm = llm;
         this.repository = repository;
         this.costs = costs;
@@ -66,6 +68,7 @@ public class MeteredLlm {
         this.limits = limits;
         this.sleeper = sleeper;
         this.clock = clock;
+        this.callSource = callSource;
     }
 
     @PreDestroy
@@ -73,9 +76,9 @@ public class MeteredLlm {
         callers.shutdownNow();
     }
 
-    /** A call made while running a user's task (APP). */
+    /** A call made while running a task, for whoever {@link LlmCallSource} says (APP in the application). */
     public LlmResponse call(UUID taskId, LlmRequest request) {
-        return call(taskId, AssistantRepository.SOURCE_APP, request);
+        return call(taskId, callSource.current(), request);
     }
 
     /** @param source APP (counts toward the daily budget) or EVAL (does not) */

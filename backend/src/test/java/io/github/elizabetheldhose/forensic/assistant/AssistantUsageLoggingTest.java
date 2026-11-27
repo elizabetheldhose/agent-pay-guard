@@ -83,7 +83,8 @@ class AssistantUsageLoggingTest extends AssistantTestSupport {
         LlmClient failing = request -> {
             throw new LlmCallException("cut off", new Usage(300, 1024));
         };
-        MeteredLlm meteredFailing = new MeteredLlm(failing, repository, costs, properties, limits, sleeper, clock);
+        MeteredLlm meteredFailing = new MeteredLlm(failing, repository, costs, properties, limits, sleeper, clock,
+                new io.github.elizabetheldhose.forensic.assistant.task.LlmCallSource());
         assertThatThrownBy(() -> meteredFailing.call(UUID.fromString(id),
                 new LlmRequest(LlmClient.Phase.AGENT, id, "s", List.of(), List.of(), java.util.Map.of())))
                 .isInstanceOf(LlmCallException.class);
