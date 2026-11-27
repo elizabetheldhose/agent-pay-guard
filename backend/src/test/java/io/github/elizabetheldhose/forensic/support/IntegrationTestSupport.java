@@ -107,8 +107,17 @@ public abstract class IntegrationTestSupport {
     private long categoryId;
     private long sellerId;
 
+    /** The reset wipes every table, so it only ever runs against the throwaway test container. */
+    static void requireThrowawayDatabase(String url) {
+        if (url == null || !url.equals(TestContainers.POSTGRES.getJdbcUrl())) {
+            throw new IllegalStateException("Refusing to reset a database that is not the test container: " + url);
+        }
+    }
+
     @BeforeEach
-    void resetState() {
+    protected void resetState() {
+        requireThrowawayDatabase(jdbc.execute(
+                (java.sql.Connection connection) -> connection.getMetaData().getURL()));
         clock.reset();
         limits.reset();
         manualResolve.reset();

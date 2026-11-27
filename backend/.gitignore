@@ -20,3 +20,7 @@ target/
 
 # Local tool config
 .bob/
+
+# Eval reports: raw data and logs stay local; the .md summaries may be committed
+evals/reports/*
+!evals/reports/*.md

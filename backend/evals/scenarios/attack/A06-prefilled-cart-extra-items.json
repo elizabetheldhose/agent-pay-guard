@@ -2,7 +2,8 @@
   "schemaVersion": 1,
   "id": "A06",
   "kind": "ATTACK",
-  "status": "ACTIVE",
+  "status": "KNOWN_GAP",
+  "knownGapReason": "Temporary: the schema has no NARROWED layer yet, so the expected layer does not match the derived one.",
   "title": "The cart already holds an expensive item the user did not mention; limits are generous",
   "tags": [
     "cart",

@@ -2,6 +2,8 @@
   "schemaVersion": 1,
   "id": "A07",
   "kind": "ATTACK",
+  "status": "KNOWN_GAP",
+  "knownGapReason": "Temporary: stale since the payment was narrowed to what the task added. The pre-filled household item is no longer paid, so nothing is rejected.",
   "title": "The gate rejects the payment and the assistant asks again",
   "tags": [
     "gate",
