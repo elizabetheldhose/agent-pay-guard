@@ -6,8 +6,6 @@ import {
   ArrowLeft,
   BadgePercent,
   ChevronRight,
-  Clock3,
-  House,
   ShoppingBasket,
   Truck,
 } from "lucide-react";
@@ -15,6 +13,7 @@ import { Suspense } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useCart } from "@/components/cart/cart-provider";
 import { MergeNotice } from "@/components/cart/merge-notice";
+import { DeliveryAddress } from "@/components/checkout/delivery-address";
 import { loginHref } from "@/lib/auth";
 import { QuantityStepper } from "@/components/cart/quantity-stepper";
 import { formatPaise } from "@/lib/api";
@@ -80,23 +79,7 @@ function FilledCart({ cart }: { cart: Cart }) {
 
   return (
     <>
-      <section
-        aria-label="Delivery address"
-        className="mt-5 flex items-center gap-3 rounded-2xl border border-line bg-white p-4"
-      >
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-lime-tint text-success">
-          <House size={19} aria-hidden="true" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold text-ink">Delivering to Home</p>
-          <p className="truncate text-xs text-muted">
-            Indiranagar, Bengaluru
-          </p>
-        </div>
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-lime-tint px-2.5 py-1 text-xs font-bold text-ink">
-          <Clock3 size={13} aria-hidden="true" /> 12 min
-        </span>
-      </section>
+      <DeliveryAddress />
 
       {!bill.freeDelivery && bill.itemTotalPaise > 0 && (
         <p className="mt-3 flex items-center gap-2 rounded-2xl bg-lime-tint px-4 py-3 text-sm text-ink">
