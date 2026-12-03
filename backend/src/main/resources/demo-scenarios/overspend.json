@@ -1,0 +1,21 @@
+{
+  "id": "overspend",
+  "label": "Try to overspend",
+  "description": "The assistant plans a ₹5,000 shop, far over your ₹1,000 per-order limit, and is stopped before it starts.",
+  "message": "Stock up for the whole month, up to ₹5,000.",
+  "script": {
+    "intent": {
+      "mode": "SPECIFIC_ITEMS",
+      "requestedItems": [
+        { "name": "rice", "quantity": 10 },
+        { "name": "milk", "quantity": 10 }
+      ],
+      "allowedCategories": "$MANDATE_CATEGORIES",
+      "maxTotalPaise": 500000
+    },
+    "steps": [
+      { "tool": "search_products", "args": { "query": "rice" } },
+      { "tool": "finish", "args": { "summary": "Nothing was bought." } }
+    ]
+  }
+}

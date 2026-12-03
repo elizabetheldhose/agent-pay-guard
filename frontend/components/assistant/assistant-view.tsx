@@ -10,18 +10,22 @@ import {
   cancelTask,
   decideAddition,
   getAssistantStatus,
+  getDemoScenarios,
   getTask,
   rememberTask,
   startDemoTask,
+  startScenario,
   startTask,
   useTaskEvents,
   type AssistantEvent,
   type AssistantStatus,
+  type DemoScenario,
   type CartReadyLine,
   type Task,
   type TaskPayment,
 } from "@/lib/assistant";
 import { limitMessage, toTaskLimit } from "@/lib/assistant-limits";
+import { useDemo } from "@/components/demo/demo-provider";
 import { recoverActiveTask, restoreTask } from "@/lib/assistant-restore";
 import { approvalReasons, paymentStatus, type PaymentStatus } from "@/lib/payment-status";
 import { approveAttempt, declineAttempt, TrustRequestError } from "@/lib/trust";
@@ -109,12 +113,31 @@ export function AssistantView() {
   // An existing task could not be read for now (network error or 5xx): offer a retry instead of an empty chat.
   const [restoreFailed, setRestoreFailed] = useState(false);
   const [gateNotice, setGateNotice] = useState<string | null>(null);
+  // The hosted demo offers prepared scenarios instead of free text.
+  const demoConfig = useDemo();
+  const demo = demoConfig?.demo === true;
+  const [scenarios, setScenarios] = useState<DemoScenario[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLFormElement>(null);
   // The sticky input bar is fixed, so the content gets bottom padding of exactly the bar's height.
   const [barHeight, setBarHeight] = useState(81);
 
   const { events, finished } = useTaskEvents(taskId);
+
+  useEffect(() => {
+    if (!demo) return;
+    let cancelled = false;
+    getDemoScenarios()
+      .then((list) => {
+        if (!cancelled) setScenarios(list);
+      })
+      .catch(() => {
+        if (!cancelled) setError("We couldn’t load the demo scenarios. Please reload the page.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [demo]);
 
   // Just the status (after a finished task is cleared, the remaining budget and active task may have changed).
   const loadStatus = useCallback(async () => {
@@ -415,7 +438,34 @@ export function AssistantView() {
           />
         )}
 
-        {!taskId && ready && !restoreFailed && (
+        {!taskId && ready && !restoreFailed && demo && (
+          <section className="rounded-[28px] bg-lime p-6 text-ink">
+            <span className="flex size-11 items-center justify-center rounded-2xl bg-ink text-lime">
+              <Sparkles size={21} aria-hidden="true" />
+            </span>
+            <h2 className="mt-4 font-heading text-2xl font-bold tracking-tight">Pick a scenario</h2>
+            <p className="mt-2 text-sm leading-6">
+              Each one is a prepared run. Every payment is still checked by InstantTrust.
+            </p>
+            <ul className="mt-4 space-y-3">
+              {scenarios.map((scenario) => (
+                <li key={scenario.id}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void begin(() => startScenario(scenario.id), scenario.label)}
+                    className="w-full rounded-2xl border-2 border-ink bg-transparent px-4 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-60"
+                  >
+                    <span className="block font-heading text-[17px] font-bold leading-snug">{scenario.label}</span>
+                    <span className="mt-0.5 block text-sm leading-5">{scenario.description}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {!taskId && ready && !restoreFailed && !demo && (
           <section className="rounded-[28px] bg-lime p-6 text-ink">
             <span className="flex size-11 items-center justify-center rounded-2xl bg-ink text-lime">
               <Sparkles size={21} aria-hidden="true" />
@@ -659,6 +709,30 @@ export function AssistantView() {
         <div ref={endRef} />
       </main>
 
+      {demo ? (
+        <form
+          ref={barRef}
+          onSubmit={(event) => event.preventDefault()}
+          className="fixed inset-x-0 bottom-0 z-10 mx-auto w-full max-w-md border-t border-line bg-white px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
+        >
+          <p className="text-sm leading-5 text-muted">
+            Demo runs prepared scenarios. Watch the video to see it with a real AI model.
+            {demoConfig?.videoUrl && (
+              <>
+                {" "}
+                <a
+                  href={demoConfig.videoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-ink underline"
+                >
+                  Watch the video
+                </a>
+              </>
+            )}
+          </p>
+        </form>
+      ) : (
       <form
         ref={barRef}
         onSubmit={submit}
@@ -685,6 +759,7 @@ export function AssistantView() {
           <Send size={20} aria-hidden="true" />
         </button>
       </form>
+      )}
     </div>
   );
 }

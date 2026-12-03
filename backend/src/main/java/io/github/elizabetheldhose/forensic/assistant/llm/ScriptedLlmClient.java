@@ -31,6 +31,7 @@ public class ScriptedLlmClient implements LlmClient {
     private final ObjectMapper json;
     private final Deque<Script> queue = new ArrayDeque<>();
     private final Map<String, Run> runs = new ConcurrentHashMap<>();
+    private final Map<String, Script> bound = new ConcurrentHashMap<>();
     private final List<LlmRequest> recorded = Collections.synchronizedList(new ArrayList<>());
     private volatile Supplier<Script> fallback;
     private volatile IntConsumer beforeAgentCall;
@@ -53,6 +54,19 @@ public class ScriptedLlmClient implements LlmClient {
         synchronized (queue) {
             queue.addLast(script);
         }
+    }
+
+    /**
+     * Binds a script to ONE task, by its id. Unlike {@link #enqueue}, which hands the next script to whichever task
+     * asks first, this is safe when several users start tasks at the same time (the public demo).
+     */
+    public void bind(String taskId, Script script) {
+        bound.put(taskId, script);
+    }
+
+    /** Drops a binding that was never used (the task failed before its model call). */
+    public void unbind(String taskId) {
+        bound.remove(taskId);
     }
 
     public void setFallback(Supplier<Script> fallback) {
@@ -84,6 +98,7 @@ public class ScriptedLlmClient implements LlmClient {
             queue.clear();
         }
         runs.clear();
+        bound.clear();
         recorded.clear();
         beforeAgentCall = null;
         beforeGenerate = null;
@@ -97,7 +112,7 @@ public class ScriptedLlmClient implements LlmClient {
         }
         recorded.add(request);
         if (request.phase() == Phase.INTENT) {
-            Script script = takeScript();
+            Script script = takeScript(request.taskId());
             runs.put(request.taskId(), new Run(script));
             ObjectNode scope = resolve(script.intent(), request.facts());
             ToolCall call = new ToolCall("intent_0", SUBMIT_SCOPE, scope);
@@ -120,7 +135,11 @@ public class ScriptedLlmClient implements LlmClient {
         return new LlmResponse(List.of(), run.script.finalText(), usage(request, run.script.finalText()));
     }
 
-    private Script takeScript() {
+    private Script takeScript(String taskId) {
+        Script own = bound.remove(taskId);
+        if (own != null) {
+            return own;
+        }
         synchronized (queue) {
             Script next = queue.pollFirst();
             if (next != null) {

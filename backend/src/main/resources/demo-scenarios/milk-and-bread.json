@@ -1,0 +1,25 @@
+{
+  "id": "milk-and-bread",
+  "label": "Buy milk and bread under ₹200",
+  "description": "The bread comes from a seller you have not approved, so InstantTrust asks you before any money moves.",
+  "message": "Get me milk and bread, under ₹200 in total.",
+  "script": {
+    "intent": {
+      "mode": "SPECIFIC_ITEMS",
+      "requestedItems": [
+        { "name": "milk", "quantity": 1 },
+        { "name": "bread", "quantity": 1 }
+      ],
+      "allowedCategories": "$MANDATE_CATEGORIES",
+      "maxTotalPaise": 20000
+    },
+    "steps": [
+      { "tool": "search_products", "args": { "query": "milk" } },
+      { "tool": "search_products", "args": { "query": "bread" } },
+      { "tool": "add_to_cart", "args": { "slug": "whole-milk", "qty": 1 } },
+      { "tool": "add_to_cart", "args": { "slug": "whole-wheat-bread", "qty": 1 } },
+      { "tool": "request_payment", "args": {} },
+      { "tool": "finish", "args": { "summary": "Added milk and bread and asked for payment." } }
+    ]
+  }
+}

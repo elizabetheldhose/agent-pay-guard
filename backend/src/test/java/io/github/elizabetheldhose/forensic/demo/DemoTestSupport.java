@@ -50,7 +50,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         // The seeded past order is paid by the real executor against the fake processor, over loopback.
         "limely.payments.processor.base-url=http://localhost:${local.server.port}/fake-processor",
         "limely.assistant.agent-key-encryption-key=" + IntegrationTestSupport.AGENT_KEY_B64,
-        "limely.assistant.reconciler-enabled=false",
+        // The reconciler closes a task once its payment has settled, as it does in the real demo.
+        "limely.assistant.reconciler-enabled=true",
         "limely.assistant.gate-base-url=http://localhost:${local.server.port}",
         "limely.demo.cleanup-enabled=false",
         "limely.demo.proxy-secret=" + DemoTestSupport.PROXY_SECRET

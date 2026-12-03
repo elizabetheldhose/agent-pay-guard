@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter, Space_Grotesk } from "next/font/google";
 import { AuthProvider } from "@/components/auth/auth-provider";
 import { CartProvider } from "@/components/cart/cart-provider";
+import { DemoBanner } from "@/components/demo/demo-banner";
 import { DemoProvider } from "@/components/demo/demo-provider";
 import "./globals.css";
 
@@ -33,6 +34,7 @@ export default function RootLayout({
       <body className="min-h-full bg-ground text-ink">
         <AuthProvider>
           <DemoProvider>
+            <DemoBanner />
             <CartProvider>{children}</CartProvider>
           </DemoProvider>
         </AuthProvider>
