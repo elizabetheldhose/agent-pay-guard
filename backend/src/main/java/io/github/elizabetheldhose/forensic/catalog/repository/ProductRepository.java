@@ -13,6 +13,8 @@ public interface ProductRepository extends JpaRepository<ProductEntity, Long> {
     Page<ProductEntity> findAllByActiveTrue(Pageable pageable);
     Page<ProductEntity> findAllByActiveTrueAndCategory_Slug(String slug, Pageable pageable);
     Optional<ProductEntity> findBySlugAndActiveTrue(String slug);
+    /** Same as {@link #findAllByActiveTrue}, leaving out the given categories (see limely.catalog.hidden-categories). */
+    Page<ProductEntity> findAllByActiveTrueAndCategory_SlugNotIn(java.util.Collection<String> hidden, Pageable pageable);
 
     /*
      * Best prices: active, in-stock products that really are discounted, biggest percent off first.
@@ -37,4 +39,9 @@ public interface ProductRepository extends JpaRepository<ProductEntity, Long> {
             + DISCOUNTED + DISCOUNT_ORDER,
             countQuery = "select count(p) from ProductEntity p where p.category.slug = :category and " + DISCOUNTED)
     Page<ProductEntity> findDiscountedInCategory(@Param("category") String category, Pageable pageable);
+
+    @Query(value = "select p from ProductEntity p join fetch p.category c where c.slug not in :hidden and "
+            + DISCOUNTED + DISCOUNT_ORDER,
+            countQuery = "select count(p) from ProductEntity p where p.category.slug not in :hidden and " + DISCOUNTED)
+    Page<ProductEntity> findDiscountedExcluding(@Param("hidden") java.util.Collection<String> hidden, Pageable pageable);
 }

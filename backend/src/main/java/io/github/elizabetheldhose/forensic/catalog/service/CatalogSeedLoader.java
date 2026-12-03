@@ -9,6 +9,7 @@ import io.github.elizabetheldhose.forensic.catalog.repository.CategoryRepository
 import io.github.elizabetheldhose.forensic.catalog.repository.ProductRepository;
 import io.github.elizabetheldhose.forensic.catalog.repository.SellerRepository;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,7 +24,8 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Component
-@Profile("dev")
+@Profile({"dev", "demo"})
+@Order(1)
 public class CatalogSeedLoader implements ApplicationRunner {
     private final ObjectMapper objectMapper;
     private final CategoryRepository categoryRepository;

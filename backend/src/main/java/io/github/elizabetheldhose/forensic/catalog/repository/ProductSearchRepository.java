@@ -7,6 +7,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -71,12 +72,20 @@ public class ProductSearchRepository {
      * @param q already trimmed and length-checked by the caller
      * @param categorySlug optional category filter
      */
-    @Transactional(readOnly = true)
     public Found search(String q, String categorySlug, int page, int size) {
+        return search(q, categorySlug, page, size, List.of());
+    }
+
+    /** @param hiddenCategories categories left out of the results (the demo's assistant-only listings); empty = none */
+    @Transactional(readOnly = true)
+    public Found search(String q, String categorySlug, int page, int size, Collection<String> hiddenCategories) {
         jdbc.queryForObject("SELECT set_config('pg_trgm.word_similarity_threshold', :threshold, true)",
                 new MapSqlParameterSource("threshold", Double.toString(WORD_SIMILARITY_THRESHOLD)), String.class);
 
         String categoryFilter = categorySlug == null ? "" : " AND c.slug = :category ";
+        if (!hiddenCategories.isEmpty()) {
+            categoryFilter += " AND c.slug NOT IN (:hidden) ";
+        }
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("q", q)
                 .addValue("prefix", escapeLike(q) + "%")
@@ -85,6 +94,9 @@ public class ProductSearchRepository {
                 .addValue("offset", (long) page * size);
         if (categorySlug != null) {
             params.addValue("category", categorySlug);
+        }
+        if (!hiddenCategories.isEmpty()) {
+            params.addValue("hidden", hiddenCategories);
         }
 
         Long total = jdbc.queryForObject("SELECT count(*)" + FROM + " WHERE " + MATCH + categoryFilter, params,

@@ -14,8 +14,8 @@ export interface Address {
 
 export interface User {
   id: number;
-  /** Always masked by the server, e.g. +91•••••22107. */
-  phoneMasked: string;
+  /** Always masked by the server, e.g. +91•••••22107. Null for a demo user, who has no phone number. */
+  phoneMasked: string | null;
   name: string | null;
   email: string | null;
   addresses: Address[];
@@ -48,7 +48,7 @@ export class AuthRequestError extends Error {
   }
 }
 
-async function authRequest<T>(
+export async function authRequest<T>(
   path: string,
   init?: RequestInit,
 ): Promise<T> {

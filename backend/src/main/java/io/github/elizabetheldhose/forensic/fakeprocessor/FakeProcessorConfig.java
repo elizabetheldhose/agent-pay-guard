@@ -17,7 +17,7 @@ import javax.sql.DataSource;
  * application's own Flyway auto-configuration.
  */
 @Configuration(proxyBeanMethods = false)
-@Profile({"dev", "test"})
+@Profile({"dev", "test", "demo"})
 public class FakeProcessorConfig {
 
     @Bean

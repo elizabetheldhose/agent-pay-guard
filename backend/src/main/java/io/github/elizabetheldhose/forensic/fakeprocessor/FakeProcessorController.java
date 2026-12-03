@@ -28,28 +28,29 @@ import java.util.UUID;
  *   <li>{@code POST /fake-processor/charges {key, amountPaise, currency}}: 200 SUCCEEDED or 402
  *       DECLINED. The key is UNIQUE: a repeated key returns the stored result and never charges twice.</li>
  *   <li>{@code GET /fake-processor/charges/{key}}: 200 with the stored result, or 404 NOT_FOUND.</li>
- *   <li>{@code POST /fake-processor/faults {mode, sticky}}, {@code DELETE ... /faults}, {@code GET ... /faults}:
- *       fault injection, one-shot unless {@code sticky}. Faults apply to charge requests only.</li>
+ *   <li>Fault injection is in {@link FakeProcessorFaultController} (dev and test only). Under the demo profile a
+ *       stored fault is ignored, so the demo processor always answers normally.</li>
  * </ul>
  */
 @RestController
 @RequestMapping("/fake-processor")
-@Profile({"dev", "test"})
+@Profile({"dev", "test", "demo"})
 class FakeProcessorController {
     record ChargeRequest(String key, Long amountPaise, String currency) {}
-
-    record FaultRequest(String mode, Boolean sticky) {}
 
     private final FakeProcessorStore store;
     private final Duration stall;
     private final Duration slow;
+    private final boolean faultsAllowed;
 
     FakeProcessorController(FakeProcessorStore store,
                             @Value("${limely.fake-processor.stall:PT7S}") Duration stall,
-                            @Value("${limely.fake-processor.slow:PT2S}") Duration slow) {
+                            @Value("${limely.fake-processor.slow:PT2S}") Duration slow,
+                            org.springframework.core.env.Environment environment) {
         this.store = store;
         this.stall = stall;
         this.slow = slow;
+        this.faultsAllowed = !environment.acceptsProfiles(org.springframework.core.env.Profiles.of("demo", "prod"));
     }
 
     @PostMapping("/charges")
@@ -60,7 +61,7 @@ class FakeProcessorController {
             return reply(HttpStatus.BAD_REQUEST,
                     Map.of("error", "key (uuid), amountPaise (>0) and currency are required"));
         }
-        FaultMode fault = store.takeFault();
+        FaultMode fault = faultsAllowed ? store.takeFault() : FaultMode.NONE;
         switch (fault) {
             case ERROR_500_NO_CHARGE -> {
                 return reply(HttpStatus.INTERNAL_SERVER_ERROR, Map.of("error", "processor error"));
@@ -99,31 +100,6 @@ class FakeProcessorController {
     ResponseEntity<List<Map<String, Object>>> all() {
         return ResponseEntity.ok().header("Cache-Control", "no-store")
                 .body(store.all().stream().map(FakeProcessorController::view).toList());
-    }
-
-    @PostMapping("/faults")
-    ResponseEntity<Map<String, Object>> setFault(@RequestBody FaultRequest request) {
-        FaultMode mode;
-        try {
-            mode = FaultMode.valueOf(request.mode() == null ? "" : request.mode().toUpperCase());
-        } catch (IllegalArgumentException unknown) {
-            return reply(HttpStatus.BAD_REQUEST,
-                    Map.of("error", "mode must be one of " + List.of(FaultMode.values())));
-        }
-        store.setFault(mode, Boolean.TRUE.equals(request.sticky()));
-        return currentFault();
-    }
-
-    @DeleteMapping("/faults")
-    ResponseEntity<Map<String, Object>> clearFault() {
-        store.setFault(FaultMode.NONE, false);
-        return currentFault();
-    }
-
-    @GetMapping("/faults")
-    ResponseEntity<Map<String, Object>> currentFault() {
-        FakeProcessorStore.Fault fault = store.fault();
-        return reply(HttpStatus.OK, Map.of("mode", fault.mode().name(), "sticky", fault.sticky()));
     }
 
     private static Map<String, Object> view(Charge charge) {

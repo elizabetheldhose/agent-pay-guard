@@ -11,7 +11,7 @@ import java.util.UUID;
 
 /** The fake processor's own tables (schema {@code fake_processor}). Every statement commits alone. */
 @Repository
-@Profile({"dev", "test"})
+@Profile({"dev", "test", "demo"})
 class FakeProcessorStore {
     enum FaultMode {
         NONE, DECLINE, TIMEOUT_NO_CHARGE, CHARGE_THEN_TIMEOUT, ERROR_500_AFTER_CHARGE, ERROR_500_NO_CHARGE, SLOW

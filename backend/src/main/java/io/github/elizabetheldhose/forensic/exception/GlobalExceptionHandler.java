@@ -68,6 +68,14 @@ public class GlobalExceptionHandler {
                         "Analysis stream timed out. Please try again later."));
     }
 
+    /** A route that does not exist is a 404, not an "unexpected error" (for example the OTP routes under the demo profile). */
+    @ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)
+    public ResponseEntity<ApiErrorResponse> handleNoRoute(org.springframework.web.servlet.resource.NoResourceFoundException ex) {
+        return ResponseEntity
+                .status(HttpStatus.NOT_FOUND)
+                .body(ApiErrorResponse.of(404, "Not Found", "No such resource."));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiErrorResponse> handleGeneric(Exception ex) {
         log.error("Unhandled exception", ex);

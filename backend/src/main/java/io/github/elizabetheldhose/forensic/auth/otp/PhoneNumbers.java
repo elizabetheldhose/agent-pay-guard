@@ -16,6 +16,9 @@ public final class PhoneNumbers {
 
     /** {@code +919845122107 → +91•••••22107}. Safe for logs and API responses. */
     public static String mask(String phone) {
+        if (phone == null) {
+            return null; // a demo user has no phone number
+        }
         if (!isValid(phone)) {
             return "+91•••••?????";
         }

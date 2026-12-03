@@ -22,6 +22,7 @@ import java.util.HexFormat;
  * </ul>
  */
 @Component
+@org.springframework.context.annotation.Profile("!demo")
 public class OtpCrypto {
     private static final String ALGORITHM = "HmacSHA256";
     private static final HexFormat HEX = HexFormat.of();
