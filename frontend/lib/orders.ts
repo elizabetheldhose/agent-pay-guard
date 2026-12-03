@@ -1,6 +1,15 @@
 // The Orders page: every paid order of the signed-in user, whether they or an agent (Limely Assistant) paid.
 
+import imageVersions from "./image-versions.json";
 import { TrustRequestError } from "./trust";
+
+/** The label the backend gives orders paid by the built-in assistant. */
+export const ASSISTANT_LABEL = "Limely Assistant";
+
+/** A product's picture by slug, or null when the product has no processed image (so no 404 is requested). */
+export function productImageForSlug(slug: string): string | null {
+  return (imageVersions as Record<string, string>)[slug] ? `/products/${slug}.webp` : null;
+}
 
 export type OrderFilter = "all" | "agents" | "me";
 
@@ -27,6 +36,8 @@ export interface OrderSummary {
   totalPaise: number;
   itemCount: number;
   paidAt: string;
+  /** Slugs of the first few items, for thumbnails. Optional: the backend does not send it yet. */
+  previewSlugs?: string[];
 }
 
 export interface OrderPage {

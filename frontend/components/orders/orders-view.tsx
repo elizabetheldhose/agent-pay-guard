@@ -1,17 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, ChevronRight, ReceiptText } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, ReceiptText } from "lucide-react";
 import { PayerBadge } from "@/components/orders/payer-badge";
 import { StoreNavigation } from "@/components/store-navigation";
+import { ThumbStrip } from "@/components/ui/thumb-strip";
 import { formatPaise } from "@/lib/api";
 import {
   listOrders,
   ORDER_FILTERS,
   ordersHref,
   parseOrderFilter,
+  productImageForSlug,
   type OrderFilter,
   type OrderSummary,
 } from "@/lib/orders";
@@ -31,6 +33,7 @@ type State =
   | { status: "ready"; orders: OrderSummary[]; next: string | null; more: "idle" | "loading" | "error" };
 
 export function OrdersView() {
+  const router = useRouter();
   const filter = parseOrderFilter(useSearchParams().get("payer"));
   const [state, setState] = useState<State>({ status: "loading" });
 
@@ -79,11 +82,16 @@ export function OrdersView() {
       </Link>
       <h1 className="font-heading text-3xl font-bold tracking-tight text-ink">Your orders</h1>
 
-      <nav aria-label="Filter orders" className="flex gap-2">
+      <div role="group" aria-label="Filter orders" className="flex gap-2">
         {ORDER_FILTERS.map((option) => (
-          <FilterChip key={option.value} option={option} selected={option.value === filter} />
+          <FilterChip
+            key={option.value}
+            option={option}
+            selected={option.value === filter}
+            onSelect={() => router.replace(ordersHref(option.value))}
+          />
         ))}
-      </nav>
+      </div>
 
       {state.status === "loading" && (
         <div aria-label="Loading orders" className="animate-pulse space-y-3">
@@ -130,63 +138,94 @@ export function OrdersView() {
   );
 }
 
-function FilterChip({ option, selected }: { option: { value: OrderFilter; label: string }; selected: boolean }) {
+function FilterChip({
+  option,
+  selected,
+  onSelect,
+}: {
+  option: { value: OrderFilter; label: string };
+  selected: boolean;
+  onSelect: () => void;
+}) {
   return (
-    <Link
-      href={ordersHref(option.value)}
-      replace
-      aria-current={selected ? "page" : undefined}
-      className={`inline-flex min-h-11 items-center rounded-full border px-5 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
-        selected ? "border-ink bg-ink text-white" : "border-line bg-white text-ink"
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onSelect}
+      className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-5 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
+        selected ? "border-lime bg-lime text-ink" : "border-line bg-white text-ink"
       }`}
     >
+      {selected && <Check size={15} aria-hidden="true" />}
       {option.label}
-    </Link>
+    </button>
   );
 }
 
+const CARD_THUMBS = 3;
+
 function OrderCard({ order }: { order: OrderSummary }) {
+  const slugs = order.previewSlugs ?? [];
   return (
     <Link
       href={`/orders/${order.id}`}
-      className="flex items-center gap-3 rounded-2xl border border-line bg-white p-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+      className="block rounded-[28px] border border-line bg-white p-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
     >
-      <div className="min-w-0 flex-1 space-y-2">
-        <div className="flex items-baseline justify-between gap-3">
-          <p className="font-heading text-lg font-bold tabular-nums text-ink">{formatPaise(order.totalPaise)}</p>
-          <p className="text-xs text-muted">{dateFormat.format(new Date(order.paidAt))}</p>
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-xs text-muted">{dateFormat.format(new Date(order.paidAt))}</p>
+        <span className="inline-flex items-center gap-1 text-xs font-bold text-success">
+          <Check size={13} aria-hidden="true" /> Paid
+        </span>
+      </div>
+      {slugs.length > 0 && (
+        <div className="mt-3">
+          <ThumbStrip
+            thumbs={slugs.map((slug) => ({ key: slug, src: productImageForSlug(slug), name: slug }))}
+            total={order.itemCount}
+            max={CARD_THUMBS}
+            size={44}
+          />
         </div>
-        <div className="flex items-center justify-between gap-3">
+      )}
+      <div className="mt-3 flex items-end justify-between gap-3">
+        <div>
+          <p className="font-heading text-xl font-bold tabular-nums text-ink">{formatPaise(order.totalPaise)}</p>
           <p className="text-sm text-muted">
             {order.itemCount} {order.itemCount === 1 ? "item" : "items"}
           </p>
+        </div>
+        <div className="flex items-center gap-2">
           <PayerBadge payer={order.payer} label={order.payerLabel} />
+          <ChevronRight size={18} className="shrink-0 text-muted" aria-hidden="true" />
         </div>
       </div>
-      <ChevronRight size={18} className="shrink-0 text-muted" aria-hidden="true" />
     </Link>
   );
 }
 
 function Empty({ filter }: { filter: OrderFilter }) {
-  const text =
-    filter === "me"
-      ? "You haven’t paid for an order yourself yet."
-      : filter === "agents"
-        ? "No agent has paid for an order yet."
-        : "Orders you or Limely Assistant pay for will show up here.";
+  const copy =
+    filter === "agents"
+      ? {
+          text: "No assistant orders yet. Ask the assistant to restock your groceries.",
+          href: "/assistant",
+          action: "Ask Limely Assistant",
+        }
+      : filter === "me"
+        ? { text: "You haven’t paid for an order yourself yet.", href: "/", action: "Start shopping" }
+        : { text: "Orders you or Limely Assistant pay for will show up here.", href: "/", action: "Start shopping" };
   return (
     <section className="mt-4 flex flex-col items-center rounded-[28px] border border-line bg-white px-6 py-10 text-center">
       <span className="flex size-16 items-center justify-center rounded-[22px] bg-lime-tint text-success">
         <ReceiptText size={30} aria-hidden="true" />
       </span>
       <h2 className="mt-4 font-heading text-xl font-bold text-ink">No orders yet</h2>
-      <p className="mt-1 text-sm text-muted">{text}</p>
+      <p className="mt-1 text-sm text-muted">{copy.text}</p>
       <Link
-        href="/"
+        href={copy.href}
         className="mt-5 inline-flex min-h-11 items-center rounded-full bg-ink px-5 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
       >
-        Start shopping
+        {copy.action}
       </Link>
     </section>
   );

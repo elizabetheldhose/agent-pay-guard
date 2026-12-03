@@ -4,7 +4,6 @@ import { ProductImage } from "@/components/product-image";
 import Link from "next/link";
 import {
   ArrowLeft,
-  BadgePercent,
   ChevronRight,
   ShoppingBasket,
   Truck,
@@ -12,7 +11,9 @@ import {
 import { Suspense } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useCart } from "@/components/cart/cart-provider";
+import { BillRow } from "@/components/cart/bill-row";
 import { MergeNotice } from "@/components/cart/merge-notice";
+import { SavingsBanner } from "@/components/cart/savings-banner";
 import { DeliveryAddress } from "@/components/checkout/delivery-address";
 import { loginHref } from "@/lib/auth";
 import { QuantityStepper } from "@/components/cart/quantity-stepper";
@@ -106,12 +107,7 @@ function FilledCart({ cart }: { cart: Cart }) {
         </ul>
       </section>
 
-      {bill.savingsPaise > 0 && (
-        <p className="mt-4 flex items-center gap-2 rounded-2xl bg-success px-4 py-3 text-sm font-semibold text-white">
-          <BadgePercent size={18} aria-hidden="true" />
-          You save {formatPaise(bill.savingsPaise)} on this order
-        </p>
-      )}
+      <SavingsBanner savingsPaise={bill.savingsPaise} />
 
       <section
         aria-labelledby="bill-title"
@@ -222,21 +218,6 @@ function CartRow({ line }: { line: CartLine }) {
         )}
       </div>
     </li>
-  );
-}
-
-function BillRow({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex items-center justify-between text-ink">
-      <dt className="text-muted">{label}</dt>
-      <dd>{children}</dd>
-    </div>
   );
 }
 

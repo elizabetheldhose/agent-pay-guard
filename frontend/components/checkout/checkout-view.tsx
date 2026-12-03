@@ -3,9 +3,13 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, Clock, Info, ShieldAlert, X } from "lucide-react";
+import { ArrowLeft, Bot, Check, ChevronDown, Clock, Loader2, ShieldAlert, ShoppingBasket, TriangleAlert, X } from "lucide-react";
+import { BillRow } from "@/components/cart/bill-row";
 import { useCart } from "@/components/cart/cart-provider";
+import { SavingsBanner } from "@/components/cart/savings-banner";
 import { DeliveryAddress } from "@/components/checkout/delivery-address";
+import { InfoTip } from "@/components/ui/info-tip";
+import { ThumbStrip } from "@/components/ui/thumb-strip";
 import { formatPaise } from "@/lib/api";
 import {
   checkoutKey,
@@ -18,7 +22,6 @@ import {
   rememberPayment,
   rememberedPayment,
   startCheckout,
-  type CheckoutBlocker,
   type CheckoutPayment,
   type CheckoutPhase,
   type CheckoutPreview,
@@ -28,7 +31,10 @@ import { TrustRequestError } from "@/lib/trust";
 type Load = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; preview: CheckoutPreview };
 
 /** What the page is doing about a payment right now. `null` means no payment is in progress: Pay may be offered. */
-type Active = { paymentId: string; phase: CheckoutPhase } | null;
+type Active = { paymentId: string; phase: CheckoutPhase; /** Why we are waiting, when the backend told us. */ reason?: string } | null;
+
+const BUTTON_DARK =
+  "inline-flex min-h-11 items-center rounded-full bg-ink px-5 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink";
 
 export function CheckoutView() {
   const router = useRouter();
@@ -39,7 +45,10 @@ export function CheckoutView() {
     const remembered = rememberedPayment();
     return remembered ? { paymentId: remembered, phase: "paying" } : null;
   });
+  // The connection dropped before an answer: Pay may be pressed again (same key, so never twice).
   const [notice, setNotice] = useState<string | null>(null);
+  // The backend refused the payment (the cart changed, a payment is open, …): the preview must be read again first.
+  const [refused, setRefused] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   // A ref, not state: two clicks in the same tick must still send one request.
   const sending = useRef(false);
@@ -60,7 +69,11 @@ export function CheckoutView() {
       const blocker = preview.blocker;
       if (blocker?.paymentId) {
         // Another payment of yours is not settled (even one the assistant made): wait for it, never offer Pay.
-        setActive({ paymentId: blocker.paymentId, phase: blocker.executionState ? checkoutPhase(blocker.executionState) : "paying" });
+        setActive({
+          paymentId: blocker.paymentId,
+          phase: blocker.executionState ? checkoutPhase(blocker.executionState) : "paying",
+          reason: blocker.message,
+        });
       }
     } catch (error) {
       if (!alive.current) return;
@@ -101,7 +114,7 @@ export function CheckoutView() {
       if (cancelled) return;
       if (payment) {
         const next = checkoutPhase(payment.executionState);
-        setActive({ paymentId, phase: next });
+        setActive((now) => ({ paymentId, phase: next, reason: now?.reason }));
         if (next === "succeeded") {
           endCheckoutAttempt();
           void reloadCart();
@@ -132,9 +145,9 @@ export function CheckoutView() {
       setActive({ paymentId: payment.paymentId, phase: checkoutPhase(payment.executionState) });
     } catch (error) {
       if (error instanceof TrustRequestError && error.status !== 0) {
-        // The backend refused: nothing was stored, so this key is still unused. Show why and read the cart again.
-        setNotice(error.message);
-        await loadPreview();
+        // The backend refused: nothing was stored, so this key is still unused. Say why; Pay stays off until the
+        // preview is read again, so the user never pays a total they have not seen.
+        setRefused(error.message);
       } else {
         // The answer never arrived. The same key stays, so pressing Pay again cannot pay twice.
         setNotice("We couldn’t reach Limely. Check your connection and press Pay again. You won’t be charged twice.");
@@ -145,12 +158,17 @@ export function CheckoutView() {
     }
   }
 
-  function tryAgain() {
-    endCheckoutAttempt();
-    setActive(null);
+  function reloadPreview() {
+    setRefused(null);
     setNotice(null);
     setLoad({ status: "loading" });
     void loadPreview();
+  }
+
+  function tryAgain() {
+    endCheckoutAttempt();
+    setActive(null);
+    reloadPreview();
   }
 
   return (
@@ -163,18 +181,14 @@ export function CheckoutView() {
         >
           <ArrowLeft size={19} aria-hidden="true" />
         </Link>
-        <h1 className="font-heading text-2xl font-bold tracking-tight text-ink">Checkout</h1>
+        <h1 className="font-heading text-xl font-bold text-ink">Checkout</h1>
       </header>
 
       {load.status === "loading" && <Skeleton />}
       {load.status === "error" && (
         <section role="alert" className="mt-6 rounded-[28px] border border-line bg-white p-6">
           <p className="text-sm text-ink">{load.message}</p>
-          <button
-            type="button"
-            onClick={tryAgain}
-            className="mt-4 inline-flex min-h-11 items-center rounded-full bg-ink px-5 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-          >
+          <button type="button" onClick={tryAgain} className={`mt-4 ${BUTTON_DARK}`}>
             Try again
           </button>
         </section>
@@ -184,9 +198,11 @@ export function CheckoutView() {
           preview={load.preview}
           active={active}
           notice={notice}
+          refused={refused}
           submitting={submitting}
           onPay={pay}
           onTryAgain={tryAgain}
+          onReload={reloadPreview}
         />
       )}
     </main>
@@ -202,38 +218,43 @@ function Ready({
   preview,
   active,
   notice,
+  refused,
   submitting,
   onPay,
   onTryAgain,
+  onReload,
 }: {
   preview: CheckoutPreview;
   active: Active;
   notice: string | null;
+  refused: string | null;
   submitting: boolean;
   onPay: (total: number) => void;
   onTryAgain: () => void;
+  onReload: () => void;
 }) {
   const { cart, blocker } = preview;
   const { bill } = cart;
   const lines = cart.lines.filter((line) => line.available);
   const empty = cart.itemCount === 0 || lines.length === 0;
-  const progress = active ? <Progress phase={active.phase} onTryAgain={onTryAgain} /> : null;
+  const total = formatPaise(bill.toPayPaise);
 
   // The assistant is working on this cart: say so, never offer Pay.
   const assistantBusy = !active && blocker?.code === "assistant_task_active";
-  const inFlight = active !== null && active.phase !== "failed";
-  const canPay = !empty && !blocker && !active && !submitting;
+  const waiting = active?.phase === "confirming" || active?.phase === "review";
+  const paying = submitting || active?.phase === "paying";
+  const canPay = !empty && !blocker && !active && !submitting && !refused;
 
   if (empty && !active) {
     return (
-      <section className="mt-10 rounded-[28px] border border-line bg-white p-6 text-center">
-        <h2 className="font-heading text-xl font-bold text-ink">Your cart is empty</h2>
+      <section className="mt-10 flex flex-col items-center rounded-[28px] border border-line bg-white px-6 py-10 text-center">
+        <span className="flex size-16 items-center justify-center rounded-[22px] bg-lime-tint text-success">
+          <ShoppingBasket size={30} aria-hidden="true" />
+        </span>
+        <h2 className="mt-4 font-heading text-xl font-bold text-ink">Your cart is empty</h2>
         <p className="mt-1 text-sm text-muted">There is nothing to pay for.</p>
-        <Link
-          href="/orders"
-          className="mt-5 inline-flex min-h-11 items-center rounded-full bg-ink px-5 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-        >
-          See your orders
+        <Link href="/" className={`mt-5 ${BUTTON_DARK}`}>
+          Back to shop
         </Link>
       </section>
     );
@@ -243,78 +264,107 @@ function Ready({
     <>
       <DeliveryAddress />
 
-      {progress}
-      {assistantBusy && <BlockerNote blocker={blocker} />}
+      {active && <Progress active={active} onTryAgain={onTryAgain} />}
+      {assistantBusy && <AssistantBusy />}
+      {refused && (
+        <section role="alert" className="mt-4 rounded-2xl bg-amber-100 p-4 text-amber-900">
+          <p className="flex items-center gap-2 text-sm font-bold">
+            <TriangleAlert size={16} aria-hidden="true" /> Your cart or payment status changed
+          </p>
+          <p className="mt-1 text-sm">{refused} Nothing was charged.</p>
+          <button type="button" onClick={onReload} className={`mt-3 ${BUTTON_DARK}`}>
+            Reload preview
+          </button>
+        </section>
+      )}
       {notice && (
         <p role="alert" className="mt-4 rounded-2xl bg-amber-100 px-4 py-3 text-sm text-amber-900">
           {notice}
         </p>
       )}
 
-      <section aria-labelledby="checkout-items" className="mt-4 rounded-2xl border border-line bg-white">
-        <h2 id="checkout-items" className="sr-only">
-          Items
-        </h2>
-        <ul className="divide-y divide-line">
-          {lines.map((line) => (
-            <li key={line.slug} className="flex items-center gap-3 p-3">
-              <div className="min-w-0 flex-1">
-                <p className="line-clamp-2 text-sm font-semibold leading-5 text-ink">{line.name}</p>
-                <p className="text-xs text-muted">
-                  {line.unitLabel} · Qty {line.quantity}
-                </p>
-              </div>
-              <p className="text-sm font-bold text-ink">{formatPaise(line.lineTotalPaise)}</p>
-            </li>
-          ))}
-        </ul>
+      <section
+        aria-label="Payment method"
+        className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-line bg-white p-4"
+      >
+        <div>
+          <h2 className="font-heading text-base font-bold text-ink">Pay with</h2>
+          <p className="text-xs text-muted">No real money moves.</p>
+        </div>
+        <span className="inline-flex shrink-0 items-center rounded-full bg-lime-tint px-3 py-1 text-xs font-bold text-ink">
+          Demo payment
+        </span>
       </section>
+
+      <ItemsSummary lines={lines} itemCount={cart.itemCount} />
 
       <section aria-labelledby="checkout-bill" className="mt-4 rounded-2xl border border-line bg-white p-4">
         <h2 id="checkout-bill" className="font-heading text-base font-bold text-ink">
           Bill details
         </h2>
         <dl className="mt-3 space-y-2.5 text-sm">
-          <Row label="Item total">{formatPaise(bill.itemTotalPaise)}</Row>
-          <Row label="Delivery fee">
+          <BillRow label="Item total">
+            {bill.mrpTotalPaise > bill.itemTotalPaise && (
+              <span className="mr-1.5 text-muted line-through">
+                <span className="sr-only">MRP </span>
+                {formatPaise(bill.mrpTotalPaise)}
+              </span>
+            )}
+            {formatPaise(bill.itemTotalPaise)}
+          </BillRow>
+          <BillRow
+            label="Delivery fee"
+            info={
+              <InfoTip label="delivery fee">
+                {bill.freeDelivery
+                  ? "Delivery is free because your items are above the free-delivery minimum."
+                  : `Delivery is free on item totals of ${formatPaise(bill.itemTotalPaise + bill.freeDeliveryShortfallPaise)} or more.`}
+              </InfoTip>
+            }
+          >
             {bill.freeDelivery ? <span className="font-bold text-success">FREE</span> : formatPaise(bill.deliveryFeePaise)}
-          </Row>
-          <Row label="Handling fee">{formatPaise(bill.handlingFeePaise)}</Row>
+          </BillRow>
+          <BillRow
+            label="Handling fee"
+            info={<InfoTip label="handling fee">A small flat fee for packing and handling your order.</InfoTip>}
+          >
+            {formatPaise(bill.handlingFeePaise)}
+          </BillRow>
           <div className="flex items-center justify-between border-t border-line pt-3 text-base font-bold text-ink">
             <dt>To pay</dt>
-            <dd>{formatPaise(bill.toPayPaise)}</dd>
+            <dd>{total}</dd>
           </div>
         </dl>
       </section>
 
-      <p className="mt-4 flex items-start gap-2 rounded-2xl bg-lime-tint px-4 py-3 text-sm text-ink">
-        <Info size={17} className="mt-0.5 shrink-0 text-success" aria-hidden="true" />
-        <span>
-          <strong>Demo payment.</strong> No real money moves, and you don’t need to enter any card or UPI details.
-        </span>
-      </p>
+      <SavingsBanner savingsPaise={bill.savingsPaise} />
 
       <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-white/95 pb-[max(12px,env(safe-area-inset-bottom))] pt-3 backdrop-blur">
         <div className="mx-auto flex w-full max-w-md items-center gap-3 px-4 sm:px-5">
           <div className="shrink-0">
             <p className="text-xs text-muted">To pay</p>
-            <p className="text-lg font-bold text-ink">{formatPaise(bill.toPayPaise)}</p>
+            <p className="text-lg font-bold text-ink">{total}</p>
           </div>
-          {inFlight ? (
-            <span
-              aria-disabled="true"
-              className="flex min-h-12 flex-1 items-center justify-center rounded-full bg-line px-5 text-sm font-bold text-muted"
-            >
-              {active.phase === "paying" ? "Paying…" : active.phase === "succeeded" ? "Paid" : "Confirming your payment…"}
-            </span>
+          {waiting || active?.phase === "succeeded" ? (
+            // No Pay button while a payment is unsettled: a second Pay could pay twice.
+            <p className="flex min-h-12 flex-1 items-center justify-center rounded-full bg-line px-5 text-sm font-bold text-muted">
+              {active.phase === "succeeded" ? "Paid" : "Waiting for confirmation"}
+            </p>
           ) : (
             <button
               type="button"
               disabled={!canPay}
+              aria-busy={paying}
               onClick={() => onPay(bill.toPayPaise)}
-              className="flex min-h-12 flex-1 items-center justify-center rounded-full bg-lime px-5 text-sm font-bold text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:bg-line disabled:text-muted"
+              className="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full bg-lime px-5 text-sm font-bold text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:bg-line disabled:text-muted"
             >
-              {submitting ? "Paying…" : "Pay (demo payment)"}
+              {paying ? (
+                <>
+                  <Loader2 size={17} className="motion-safe:animate-spin" aria-hidden="true" /> Paying…
+                </>
+              ) : (
+                `Pay ${total}`
+              )}
             </button>
           )}
         </div>
@@ -323,33 +373,65 @@ function Ready({
   );
 }
 
-function Progress({ phase, onTryAgain }: { phase: CheckoutPhase; onTryAgain: () => void }) {
+const PREVIEW_THUMBS = 5;
+
+type Line = CheckoutPreview["cart"]["lines"][number];
+
+function ItemsSummary({ lines, itemCount }: { lines: Line[]; itemCount: number }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section aria-labelledby="checkout-items" className="mt-4 rounded-2xl border border-line bg-white p-4">
+      <div className="flex items-center justify-between gap-3">
+        <h2 id="checkout-items" className="font-heading text-base font-bold text-ink">
+          {itemCount} {itemCount === 1 ? "item" : "items"}
+        </h2>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls="checkout-item-list"
+          onClick={() => setOpen((now) => !now)}
+          className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-success focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-success"
+        >
+          {open ? "Hide items" : "View items"}
+          <ChevronDown size={16} className={open ? "rotate-180" : ""} aria-hidden="true" />
+        </button>
+      </div>
+      <div className="mt-1">
+        <ThumbStrip
+          thumbs={lines.map((line) => ({ key: line.slug, src: line.imageUrl, name: line.name }))}
+          total={lines.length}
+          max={PREVIEW_THUMBS}
+        />
+      </div>
+      <ul id="checkout-item-list" hidden={!open} className="mt-3 divide-y divide-line border-t border-line">
+        {lines.map((line) => (
+          <li key={line.slug} className="flex items-center gap-3 py-2.5">
+            <div className="min-w-0 flex-1">
+              <p className="line-clamp-2 text-sm font-semibold leading-5 text-ink">{line.name}</p>
+              <p className="text-xs text-muted">
+                {line.unitLabel} · Qty {line.quantity}
+              </p>
+            </div>
+            <p className="text-sm font-bold text-ink">{formatPaise(line.lineTotalPaise)}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Progress({ active, onTryAgain }: { active: NonNullable<Active>; onTryAgain: () => void }) {
+  const { phase, reason } = active;
   if (phase === "failed") {
     return (
-      <section role="alert" className="mt-4 rounded-2xl bg-red-50 p-4 text-red-800">
+      <section role="alert" className="mt-4 rounded-2xl border border-red-200 bg-red-50 p-4 text-red-800">
         <p className="flex items-center gap-2 text-sm font-bold">
           <X size={16} aria-hidden="true" /> Payment didn’t go through
         </p>
-        <p className="mt-1 text-sm">Nothing was charged and your cart is unchanged. You can try again.</p>
-        <button
-          type="button"
-          onClick={onTryAgain}
-          className="mt-3 inline-flex min-h-11 items-center rounded-full bg-ink px-5 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-        >
+        <p className="mt-1 text-sm">Nothing was charged. Your cart is unchanged.</p>
+        <button type="button" onClick={onTryAgain} className={`mt-3 ${BUTTON_DARK}`}>
           Try again
         </button>
-      </section>
-    );
-  }
-  if (phase === "review") {
-    return (
-      <section role="status" className="mt-4 rounded-2xl bg-amber-100 p-4 text-amber-900">
-        <p className="flex items-center gap-2 text-sm font-bold">
-          <ShieldAlert size={16} aria-hidden="true" /> Your payment needs a review
-        </p>
-        <p className="mt-1 text-sm">
-          We couldn’t confirm it yet. Please don’t pay again. We’ll update this page when it is settled.
-        </p>
       </section>
     );
   }
@@ -362,31 +444,43 @@ function Progress({ phase, onTryAgain }: { phase: CheckoutPhase; onTryAgain: () 
       </section>
     );
   }
+  if (phase === "paying") {
+    return (
+      <section role="status" aria-live="polite" className="mt-4 rounded-2xl border border-line bg-white p-4 text-ink">
+        <p className="flex items-center gap-2 text-sm font-bold">
+          <Clock size={16} className="motion-safe:animate-pulse" aria-hidden="true" /> Paying…
+        </p>
+        <p className="mt-1 text-sm text-muted">{reason ?? "This takes a moment. Please don’t close or refresh this page."}</p>
+      </section>
+    );
+  }
+  // confirming (UNKNOWN) and review (MANUAL_REVIEW): one calm card, the reason differs.
   return (
-    <section role="status" aria-live="polite" className="mt-4 rounded-2xl bg-ground p-4 text-ink">
+    <section role="status" aria-live="polite" className="mt-4 rounded-2xl border border-line bg-white p-4 text-ink">
       <p className="flex items-center gap-2 text-sm font-bold">
-        <Clock size={16} className="motion-safe:animate-pulse" aria-hidden="true" />
-        {phase === "paying" ? "Paying…" : "Confirming your payment…"}
+        <ShieldAlert size={16} className="text-success" aria-hidden="true" /> Confirming your payment…
       </p>
       <p className="mt-1 text-sm text-muted">
-        {phase === "paying"
-          ? "This takes a moment. Please don’t close or refresh this page."
-          : "The bank hasn’t answered yet. We’re asking again. Please don’t pay twice."}
+        {reason ??
+          (phase === "review"
+            ? "The bank hasn’t confirmed it yet, so it is being checked by a person."
+            : "The bank hasn’t answered yet. We’re asking again.")}{" "}
+        Please don’t pay again. This page updates by itself.
       </p>
     </section>
   );
 }
 
-function BlockerNote({ blocker }: { blocker: CheckoutBlocker }) {
+function AssistantBusy() {
   return (
-    <section role="status" className="mt-4 rounded-2xl bg-amber-100 p-4 text-amber-900">
+    <section role="status" className="mt-4 rounded-2xl border border-line bg-white p-4 text-ink">
       <p className="flex items-center gap-2 text-sm font-bold">
-        <ShieldAlert size={16} aria-hidden="true" /> {blocker.message}
+        <Bot size={16} className="text-success" aria-hidden="true" /> Limely Assistant is working on your cart
       </p>
-      <p className="mt-1 text-sm">You can pay once it has finished.</p>
+      <p className="mt-1 text-sm text-muted">You can pay once it has finished.</p>
       <Link
         href="/assistant"
-        className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+        className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-success underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-success"
       >
         Open Limely Assistant
       </Link>
@@ -394,20 +488,12 @@ function BlockerNote({ blocker }: { blocker: CheckoutBlocker }) {
   );
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-center justify-between text-ink">
-      <dt className="text-muted">{label}</dt>
-      <dd>{children}</dd>
-    </div>
-  );
-}
-
 function Skeleton() {
   return (
     <div aria-label="Loading checkout" className="mt-5 animate-pulse space-y-4">
       <div className="h-[72px] rounded-2xl bg-line" />
-      <div className="h-40 rounded-2xl bg-line" />
+      <div className="h-16 rounded-2xl bg-line" />
+      <div className="h-28 rounded-2xl bg-line" />
       <div className="h-40 rounded-2xl bg-line" />
     </div>
   );

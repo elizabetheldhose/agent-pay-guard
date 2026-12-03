@@ -1,8 +1,9 @@
-import { Bot, User } from "lucide-react";
+import { Bot, Sparkles, User } from "lucide-react";
+import { ASSISTANT_LABEL } from "@/lib/orders";
 
-/** Who paid: "You" or an agent (Limely Assistant, or the agent's own name). */
+/** Who paid: "You", Limely Assistant (sparkles), or an agent by its own name (robot). The text always says it. */
 export function PayerBadge({ payer, label }: { payer: "USER" | "AGENT"; label: string }) {
-  const Icon = payer === "USER" ? User : Bot;
+  const Icon = payer === "USER" ? User : label === ASSISTANT_LABEL ? Sparkles : Bot;
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold ${
