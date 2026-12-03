@@ -58,8 +58,8 @@ public class AttemptRepository {
                                          long amountPaise, byte[] payloadHash, Instant now) {
         return jdbc.queryForList("""
                         INSERT INTO payment_attempt (idempotency_key, user_id, agent_id, mandate_id, amount_paise,
-                                                     payload_hash, state, created_at)
-                        VALUES (:key, :userId, :agentId, :mandateId, :amount, :payloadHash, 'RECEIVED', :now)
+                                                     payload_hash, state, created_at, payer)
+                        VALUES (:key, :userId, :agentId, :mandateId, :amount, :payloadHash, 'RECEIVED', :now, 'AGENT')
                         ON CONFLICT (idempotency_key) DO NOTHING
                         RETURNING id
                         """,
@@ -67,6 +67,27 @@ public class AttemptRepository {
                         .addValue("agentId", agentId).addValue("mandateId", mandateId)
                         .addValue("amount", amountPaise).addValue("payloadHash", payloadHash)
                         .addValue("now", utc(now)), UUID.class).stream().findFirst();
+    }
+
+    /**
+     * A person's own checkout: stored directly as APPROVED (there is no gate decision to make), with no agent and no
+     * mandate. If another request with the same key is in flight this waits on the unique index until it commits,
+     * then returns empty.
+     */
+    public Optional<UUID> insertUserApproved(String idempotencyKey, long userId, UUID snapshotId, long amountPaise,
+                                             byte[] payloadHash, Instant now) {
+        return jdbc.queryForList("""
+                        INSERT INTO payment_attempt (idempotency_key, user_id, agent_id, mandate_id, snapshot_id,
+                                                     amount_paise, payload_hash, state, created_at, decided_at, payer)
+                        VALUES (:key, :userId, NULL, NULL, :snapshotId, :amount, :payloadHash, 'APPROVED', :now, :now,
+                                'USER')
+                        ON CONFLICT (idempotency_key) DO NOTHING
+                        RETURNING id
+                        """,
+                new MapSqlParameterSource("key", idempotencyKey).addValue("userId", userId)
+                        .addValue("snapshotId", snapshotId).addValue("amount", amountPaise)
+                        .addValue("payloadHash", payloadHash).addValue("now", utc(now)), UUID.class)
+                .stream().findFirst();
     }
 
     public void decide(UUID id, String state, String failedCheck, String reason, UUID snapshotId, Instant now) {

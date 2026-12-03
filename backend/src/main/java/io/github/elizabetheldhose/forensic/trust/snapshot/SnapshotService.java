@@ -142,6 +142,26 @@ public class SnapshotService {
             // Only the requested lines are frozen, priced and checked: the rest of the cart is not part of this payment.
             cart = narrowed(cart, request.lines());
         }
+        return freeze(agent.userId(), agent.agentId(), cart, now);
+    }
+
+    /**
+     * Freezes the user's WHOLE current cart for a payment the user makes themselves (no agent). The cart must not be
+     * empty and every line must be active and in stock; the snapshot is the same immutable, hashed record an agent
+     * payment uses, with a null agent.
+     */
+    @Transactional
+    public SnapshotDto freezeWholeCart(long userId) {
+        List<CartLine> cart = snapshots.userCartLines(userId);
+        if (cart.isEmpty()) {
+            throw new TrustProblem(HttpStatus.UNPROCESSABLE_ENTITY, "Cart is empty", "cart_empty",
+                    "Your cart is empty, so there is nothing to pay for.");
+        }
+        return freeze(userId, null, cart, UtcMicros.truncate(clock.instant()));
+    }
+
+    /** Checks availability, prices the lines at current prices and stores the immutable snapshot. */
+    private SnapshotDto freeze(long userId, UUID agentId, List<CartLine> cart, Instant now) {
         for (CartLine line : cart) {
             if (!line.active() || line.stockQty() < line.quantity()) {
                 throw new TrustProblem(HttpStatus.UNPROCESSABLE_ENTITY, "Product unavailable", "product_unavailable",
@@ -157,7 +177,7 @@ public class SnapshotService {
         List<LineRow> lines = cart.stream().map(line -> new LineRow(line.productId(), line.slug(), line.name(),
                 line.sellerId(), line.categorySlug(), line.quantity(), line.pricePaise())).toList();
 
-        SnapshotRow unhashed = new SnapshotRow(UUID.randomUUID(), agent.userId(), agent.agentId(), "INR",
+        SnapshotRow unhashed = new SnapshotRow(UUID.randomUUID(), userId, agentId, "INR",
                 priced.itemTotalPaise(), priced.deliveryFeePaise(), priced.handlingFeePaise(), priced.toPayPaise(),
                 null, now);
         SnapshotRow row = new SnapshotRow(unhashed.id(), unhashed.userId(), unhashed.agentId(), unhashed.currency(),

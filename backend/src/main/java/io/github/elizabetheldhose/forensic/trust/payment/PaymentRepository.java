@@ -28,14 +28,25 @@ public class PaymentRepository {
         this.jdbc = jdbc;
     }
 
-    /** An attempt joined with its outbox row. */
+    /**
+     * An attempt joined with its outbox row. For a {@code USER} payment (a person paying their own cart) there is no
+     * agent, mandate or reserved week: those three are null, and nothing was reserved, so nothing is ever released.
+     */
     public record PaymentRow(UUID attemptId, long userId, UUID agentId, UUID mandateId, long amountPaise,
                              UUID processorKey, String executionState, LocalDate reservedPeriodStart, int tries,
-                             UUID leaseToken, Instant leaseUntil, String outboxStatus) {}
+                             UUID leaseToken, Instant leaseUntil, String outboxStatus, String payer) {
+        public static final String AGENT = "AGENT";
+        public static final String USER = "USER";
+
+        /** True if this payment reserved weekly budget (an agent payment), which a failure must give back. */
+        public boolean reservesBudget() {
+            return AGENT.equals(payer);
+        }
+    }
 
     private static final String SELECT = """
             SELECT pa.id, pa.user_id, pa.agent_id, pa.mandate_id, pa.amount_paise, o.processor_key,
-                   pa.execution_state, pa.reserved_period_start, o.tries, o.lease_token, o.lease_until, o.status
+                   pa.execution_state, pa.reserved_period_start, o.tries, o.lease_token, o.lease_until, o.status, pa.payer
             FROM payment_outbox o JOIN payment_attempt pa ON pa.id = o.attempt_id
             """;
 
@@ -46,7 +57,7 @@ public class PaymentRepository {
             rs.getObject("lease_token", UUID.class),
             Optional.ofNullable(rs.getObject("lease_until", OffsetDateTime.class)).map(OffsetDateTime::toInstant)
                     .orElse(null),
-            rs.getString("status"));
+            rs.getString("status"), rs.getString("payer"));
 
     /**
      * Marks an attempt PENDING for payment and writes its outbox row, with a processor key that is

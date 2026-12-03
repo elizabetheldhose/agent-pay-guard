@@ -41,13 +41,15 @@ class FakeProcessorController {
     record FaultRequest(String mode, Boolean sticky) {}
 
     private final FakeProcessorStore store;
+    private final FaultGuard faults;
     private final Duration stall;
     private final Duration slow;
 
-    FakeProcessorController(FakeProcessorStore store,
+    FakeProcessorController(FakeProcessorStore store, FaultGuard faults,
                             @Value("${limely.fake-processor.stall:PT7S}") Duration stall,
                             @Value("${limely.fake-processor.slow:PT2S}") Duration slow) {
         this.store = store;
+        this.faults = faults;
         this.stall = stall;
         this.slow = slow;
     }
@@ -60,7 +62,8 @@ class FakeProcessorController {
             return reply(HttpStatus.BAD_REQUEST,
                     Map.of("error", "key (uuid), amountPaise (>0) and currency are required"));
         }
-        FaultMode fault = store.takeFault();
+        // Hosted payments always succeed: a stored fault is ignored (and left alone) unless faults are allowed.
+        FaultMode fault = faults.allowed() ? store.takeFault() : FaultMode.NONE;
         switch (fault) {
             case ERROR_500_NO_CHARGE -> {
                 return reply(HttpStatus.INTERNAL_SERVER_ERROR, Map.of("error", "processor error"));
@@ -103,6 +106,9 @@ class FakeProcessorController {
 
     @PostMapping("/faults")
     ResponseEntity<Map<String, Object>> setFault(@RequestBody FaultRequest request) {
+        if (!faults.allowed()) {
+            return faultsOff();
+        }
         FaultMode mode;
         try {
             mode = FaultMode.valueOf(request.mode() == null ? "" : request.mode().toUpperCase());
@@ -116,14 +122,24 @@ class FakeProcessorController {
 
     @DeleteMapping("/faults")
     ResponseEntity<Map<String, Object>> clearFault() {
+        if (!faults.allowed()) {
+            return faultsOff();
+        }
         store.setFault(FaultMode.NONE, false);
         return currentFault();
     }
 
     @GetMapping("/faults")
     ResponseEntity<Map<String, Object>> currentFault() {
+        if (!faults.allowed()) {
+            return faultsOff();
+        }
         FakeProcessorStore.Fault fault = store.fault();
         return reply(HttpStatus.OK, Map.of("mode", fault.mode().name(), "sticky", fault.sticky()));
+    }
+
+    private static ResponseEntity<Map<String, Object>> faultsOff() {
+        return reply(HttpStatus.NOT_FOUND, Map.of("error", "fault injection is not available here"));
     }
 
     private static Map<String, Object> view(Charge charge) {

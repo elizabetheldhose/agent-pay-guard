@@ -58,6 +58,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "limely.payments.processor.read-timeout=1s",
         "limely.fake-processor.stall=2500ms",
         "limely.fake-processor.slow=300ms",
+        // Fault injection is off unless opted in (FaultGuard); the fault-mode tests need it.
+        "limely.fake-processor.faults.enabled=true",
         // Limely Assistant: on, with a fixed test key; the reconciler is driven by the tests, and the assistant
         // reaches the gate over real HTTP on this application's own port, like any agent.
         "limely.assistant.enabled=true",

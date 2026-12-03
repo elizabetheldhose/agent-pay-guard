@@ -22,14 +22,14 @@ public class PaymentQueryService {
         this.jdbc = jdbc;
     }
 
-    /** The user's most recent approved attempts with what happened to the money, newest first. */
+    /** The user's most recent approved AGENT attempts (the Limits page; their own checkouts are orders) with what happened to the money, newest first. */
     @Transactional(readOnly = true)
     public List<PaymentDto> recent(long userId, int limit) {
         return jdbc.query("""
                         SELECT pa.id, a.name AS agent_name, pa.amount_paise, pa.execution_state,
                                pa.reserved_period_start, pa.created_at, pa.executed_at
                         FROM payment_attempt pa JOIN agent_key a ON a.agent_id = pa.agent_id
-                        WHERE pa.user_id = :userId AND pa.state = 'APPROVED'
+                        WHERE pa.user_id = :userId AND pa.state = 'APPROVED' AND pa.payer = 'AGENT'
                         ORDER BY pa.created_at DESC, pa.id LIMIT :limit
                         """,
                 new MapSqlParameterSource("userId", userId).addValue("limit", limit),

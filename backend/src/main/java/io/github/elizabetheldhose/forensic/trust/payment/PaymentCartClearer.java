@@ -79,6 +79,7 @@ class PaymentCartClearer {
         }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("attemptId", row.attemptId().toString());
+        payload.put("payer", row.payer());
         payload.put("snapshotId", snapshotId == null ? null : snapshotId.toString());
         payload.put("lines", lines);
         return payload;
