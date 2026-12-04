@@ -52,6 +52,7 @@ import java.util.concurrent.CompletableFuture;
  */
 @Slf4j
 @Service
+@org.springframework.context.annotation.Profile("!demo")
 public class ForensicSearchService {
 
     private static final String FIELD_CASE_ID = "caseId";

@@ -21,6 +21,7 @@ import java.util.concurrent.CompletableFuture;
 @Slf4j
 @Validated
 @RestController
+@org.springframework.context.annotation.Profile("!demo")
 @RequiredArgsConstructor
 @RequestMapping("/api/v1/reports")
 public class ReportController {

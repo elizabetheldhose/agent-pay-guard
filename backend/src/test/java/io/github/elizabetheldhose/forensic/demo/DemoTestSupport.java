@@ -43,8 +43,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * reason. No OTP secret is configured on purpose: the demo must start without one.</p>
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "aws.opensearch.endpoint=https://localhost",
-        "aws.s3.bucket-name=test-bucket",
         "spring.jpa.hibernate.ddl-auto=validate",
         "limely.trust.housekeeping.enabled=false",
         // The seeded past order is paid by the real executor against the fake processor, over loopback.
