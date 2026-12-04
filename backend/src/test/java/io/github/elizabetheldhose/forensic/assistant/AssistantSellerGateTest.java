@@ -108,7 +108,9 @@ class AssistantSellerGateTest extends AssistantTestSupport {
         Setup setup = taskWithPendingUnverifiedAddition();
         String id = setup.taskId();
         approveAddition(setup.user(), id, task(setup.user(), id).get("pendingAdditions").get(0).get("id").asText());
-        awaitCondition(() -> attemptIdOf(id) != null, "the payment request to reach the gate");
+        // The attempt id is stored a moment before the PAYMENT event is written, so wait for the event itself.
+        awaitCondition(() -> attemptIdOf(id) != null && !events(id, "PAYMENT").isEmpty(),
+                "the payment request to reach the gate and be announced");
 
         JsonNode reasons = events(id, "PAYMENT").getFirst().get("reasons");
         List<String> found = new ArrayList<>();

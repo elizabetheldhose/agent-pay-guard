@@ -164,7 +164,8 @@ class DemoScenarioTest extends DemoTestSupport {
         JsonNode task = settled(token, run(token, "overspend"));
 
         assertThat(task.get("state").asText()).isEqualTo("FAILED");
-        assertThat(task.get("failReason").asText()).containsIgnoringCase("limit");
+        assertThat(task.get("failReason").asText()).isEqualTo("I couldn't turn your request into a safe plan. "
+                + "This plan would cost more than your per-order limit (₹1,000).");
         assertThat(taskPayments(userId)).isEmpty();
         assertThat(cartSlugs(token)).isEmpty();
     }

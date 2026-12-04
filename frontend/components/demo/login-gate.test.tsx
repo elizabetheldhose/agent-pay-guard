@@ -102,6 +102,10 @@ describe("login page outside the demo", () => {
     renderGate();
 
     expect(await screen.findByLabelText("Mobile number")).toBeTruthy();
+    // The placeholder describes the field; it must not look like somebody's real number.
+    const field = screen.getByLabelText("Mobile number") as HTMLInputElement;
+    expect(field.placeholder).toBe("10-digit mobile number");
+    expect(field.placeholder).not.toMatch(/[0-9]{4,}/);
     expect(screen.queryByRole("button", { name: "Try the demo" })).toBeNull();
   });
 

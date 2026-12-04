@@ -271,11 +271,11 @@ public class TaskService {
                         scopeTools, facts));
                 call = scopeCall(second);
                 if (call == null) {
-                    throw new TaskScope.Invalid("the model did not submit a scope after a second try");
+                    throw new TaskScope.Invalid("The model did not submit a scope after a second try.");
                 }
             }
             if (call == null) {
-                throw new TaskScope.Invalid("The model did not return a scope.");
+                throw new TaskScope.Invalid("The model did not return a plan I can check.");
             }
             // A slug is trusted only because it was sent to the model as trusted data, never because it
             // exists in the catalog.
@@ -300,7 +300,7 @@ public class TaskService {
             events.emit(id, "STARTED", Map.of("message", message, "scope", scopeMap(scope)));
             runner.start(id);
         } catch (TaskScope.Invalid invalid) {
-            lifecycle.end(id, "FAILED", "I couldn't turn your request into a safe plan (" + invalid.getMessage() + ")");
+            lifecycle.end(id, "FAILED", "I couldn't turn your request into a safe plan. " + invalid.getMessage());
         } catch (LimitReachedException reached) {
             // For example the daily budget is already spent: the task never gets a plan.
             lifecycle.stopLimit(id, reached);

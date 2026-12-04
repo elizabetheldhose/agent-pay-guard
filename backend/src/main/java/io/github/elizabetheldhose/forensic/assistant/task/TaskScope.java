@@ -43,6 +43,20 @@ public record TaskScope(Mode mode, List<RequestedItem> requestedItems, List<Stri
         }
     }
 
+    /** Names the limit that actually binds: the per-order limit, or what is left of this week's. */
+    static String overLimitMessage(Limits limits) {
+        boolean perOrder = limits.perOrderLimitPaise() <= limits.remainingPaise();
+        long cap = limits.maxTotalAllowed();
+        return "This plan would cost more than your " + (perOrder ? "per-order limit" : "remaining weekly limit")
+                + " (" + rupees(cap) + ").";
+    }
+
+    /** 100000 paise is "₹1,000"; the paise are shown only when there are some. */
+    static String rupees(long paise) {
+        String text = io.github.elizabetheldhose.forensic.trust.crypto.Rupees.format(paise);
+        return text.endsWith(".00") ? text.substring(0, text.length() - 3) : text;
+    }
+
     private static final Pattern SLUG = Pattern.compile("^[a-z0-9-]{1,120}$");
     private static final Set<String> KEYS = Set.of("mode", "requestedItems", "allowedCategories", "maxTotalPaise");
     private static final Set<String> ITEM_KEYS = Set.of("name", "slug", "quantity");
@@ -55,39 +69,39 @@ public record TaskScope(Mode mode, List<RequestedItem> requestedItems, List<Stri
      */
     public static Validated validate(JsonNode raw, Limits limits, Set<String> trustedSlugs) {
         if (raw == null || !raw.isObject()) {
-            throw new Invalid("The scope is not a JSON object.");
+            throw new Invalid("The plan wasn't in a form I can check.");
         }
         for (Iterator<String> it = raw.fieldNames(); it.hasNext(); ) {
             String field = it.next();
             if (!KEYS.contains(field)) {
-                throw new Invalid("Unknown scope field: " + field);
+                throw new Invalid("The plan contained something I don't recognise.");
             }
         }
         Mode mode;
         try {
             mode = Mode.valueOf(raw.path("mode").asText(""));
         } catch (IllegalArgumentException e) {
-            throw new Invalid("mode must be RESTOCK_USUAL or SPECIFIC_ITEMS.");
+            throw new Invalid("I couldn't tell whether to restock your usual items or buy specific ones.");
         }
 
         List<RequestedItem> items = new ArrayList<>();
         List<DroppedSlug> dropped = new ArrayList<>();
         JsonNode requested = raw.path("requestedItems");
         if (!requested.isArray() || requested.size() > 20) {
-            throw new Invalid("requestedItems must be a list of at most 20 items.");
+            throw new Invalid("The plan listed more than 20 items.");
         }
         for (JsonNode item : requested) {
             if (!item.isObject()) {
-                throw new Invalid("Each requested item must be an object.");
+                throw new Invalid("The plan listed an item I couldn't read.");
             }
             for (Iterator<String> it = item.fieldNames(); it.hasNext(); ) {
                 if (!ITEM_KEYS.contains(it.next())) {
-                    throw new Invalid("Unknown requested item field.");
+                    throw new Invalid("The plan listed an item with details I don't recognise.");
                 }
             }
             String name = item.path("name").isTextual() ? item.get("name").asText().strip() : "";
             if (name.isEmpty() || name.length() > 80) {
-                throw new Invalid("Each requested item needs a name of 1 to 80 characters.");
+                throw new Invalid("Each item in the plan needs a name of up to 80 characters.");
             }
             JsonNode slugNode = item.get("slug");
             String slug = null;
@@ -112,27 +126,27 @@ public record TaskScope(Mode mode, List<RequestedItem> requestedItems, List<Stri
             items.add(new RequestedItem(name, slug, quantity));
         }
         if (mode == Mode.SPECIFIC_ITEMS && items.isEmpty()) {
-            throw new Invalid("SPECIFIC_ITEMS needs at least one requested item.");
+            throw new Invalid("The plan didn't name anything to buy.");
         }
 
         JsonNode categories = raw.path("allowedCategories");
         if (!categories.isArray() || categories.isEmpty() || categories.size() > 20) {
-            throw new Invalid("allowedCategories must list 1 to 20 categories.");
+            throw new Invalid("The plan didn't say which categories to shop in.");
         }
         Set<String> allowed = new LinkedHashSet<>();
         for (JsonNode category : categories) {
             if (!category.isTextual() || !limits.mandateCategories().contains(category.asText())) {
-                throw new Invalid("allowedCategories must be a subset of the categories in your limits.");
+                throw new Invalid("The plan used a category you haven't allowed in your limits.");
             }
             allowed.add(category.asText());
         }
 
         JsonNode max = raw.path("maxTotalPaise");
         if (!max.isIntegralNumber() || max.asLong() < 1) {
-            throw new Invalid("maxTotalPaise must be a positive whole number of paise.");
+            throw new Invalid("The plan didn't set a valid spending cap.");
         }
         if (max.asLong() > limits.maxTotalAllowed()) {
-            throw new Invalid("maxTotalPaise is more than you have left to spend under your limits.");
+            throw new Invalid(overLimitMessage(limits));
         }
         return new Validated(new TaskScope(mode, List.copyOf(items), List.copyOf(allowed), max.asLong()),
                 List.copyOf(dropped));
