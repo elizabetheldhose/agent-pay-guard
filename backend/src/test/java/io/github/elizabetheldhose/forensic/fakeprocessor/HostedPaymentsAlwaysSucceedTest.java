@@ -32,8 +32,10 @@ class HostedPaymentsAlwaysSucceedTest extends IntegrationTestSupport {
     private MockMvc processor(boolean optedIn, String... profiles) {
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles(profiles);
-        return MockMvcBuilders.standaloneSetup(new FakeProcessorController(store, new FaultGuard(optedIn, environment),
-                Duration.ofMillis(10), Duration.ofMillis(10))).build();
+        FaultGuard guard = new FaultGuard(optedIn, environment);
+        return MockMvcBuilders.standaloneSetup(
+                new FakeProcessorController(store, guard, Duration.ofMillis(10), Duration.ofMillis(10)),
+                new FakeProcessorFaultController(store, guard)).build();
     }
 
     private static String charge() {

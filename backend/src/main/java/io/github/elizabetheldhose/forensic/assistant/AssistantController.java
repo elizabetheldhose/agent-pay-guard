@@ -43,6 +43,8 @@ public class AssistantController {
     private final AssistantRepository repository;
     private final SseHub hub;
 
+    public record ScenarioRequest(String scenarioId) {}
+
     public AssistantController(ShopperSessionService sessions, AssistantProperties properties,
                                ManagedAgentService managedAgents, TaskService tasks, AssistantRepository repository,
                                SseHub hub) {
@@ -70,6 +72,20 @@ public class AssistantController {
     @PostMapping("/tasks")
     public ResponseEntity<TaskDto> create(@RequestBody CreateTaskRequest body, HttpServletRequest request) {
         return created(tasks.create(userId(request), body.message()));
+    }
+
+    /** Demo only (404 elsewhere): starts one of the prepared scenarios. There is no free-text task in the demo. */
+    @PostMapping("/tasks/scenario")
+    public ResponseEntity<TaskDto> scenario(@RequestBody ScenarioRequest body, HttpServletRequest request) {
+        long userId = userId(request);
+        return created(tasks.createScenario(userId, body == null ? null : body.scenarioId()));
+    }
+
+    /** Demo only (404 elsewhere): the prepared scenarios, in the order their buttons appear. */
+    @GetMapping("/scenarios")
+    public ResponseEntity<java.util.List<TaskService.ScenarioDto>> scenarios(HttpServletRequest request) {
+        userId(request);
+        return ok(tasks.scenarios());
     }
 
     /** Dev only (404 elsewhere): the scripted demo, so the whole flow can be shown without a model. */

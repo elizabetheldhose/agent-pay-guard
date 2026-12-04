@@ -19,6 +19,7 @@ import java.time.Instant;
  */
 @Slf4j
 @Service
+@org.springframework.context.annotation.Profile("!demo")
 public class S3PresignService {
 
     private static final String KEY_PREFIX = "fraud-logs";

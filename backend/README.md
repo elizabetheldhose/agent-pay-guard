@@ -401,6 +401,61 @@ by the usual `TASK_FINISHED` (state `STOPPED_LIMIT`). The caps apply to user tas
 - A task is cancelled only from RUNNING or AWAITING_USER. If the user approves a payment at the same moment they cancel,
   the approved payment still goes ahead (it is visible under Limits).
 
+## Hosted demo (the `demo` profile)
+
+A public URL where anyone can click **Try the demo**: no phone number, no sign-up, no real money and no AI model. `SPRING_PROFILES_ACTIVE=demo` turns on:
+
+- **Access.** `POST /api/demo/start` creates a fresh user (`app_user.is_demo`, no phone) and signs them in with the normal session cookie. Everything the scenarios need is seeded through the application's own services (`DemoSeeder`): a delivery address, the assistant, a past order paid through the real gate and processor (so "restock my usual" has something to restock), and the approved mandate: weekly ₹3,000, per order ₹1,000, ask above ₹500, trusted seller Limely Fresh, new sellers need approval. The past order is paid under a throwaway mandate that is then revoked, so it does not use up the demo mandate's weekly limit.
+- **Limits.** Per client IP: 3 accounts an hour and 5 a day (`limely.demo.per-ip-hourly`, `per-ip-daily`, counted in Redis, so a refused try still counts). Globally: 300 accounts a day (`limely.demo.global-daily`, Asia/Kolkata, counted from `app_user`). Over a limit: `429` with `Retry-After`, or `503 demo_daily_cap`. If Redis is down no account is created.
+- **The visitor's IP.** Behind Vercel and Render the TCP peer is the platform's proxy, so the per-IP limit needs the real address. The Next.js `proxy.ts` sends it as `X-Demo-Client-Ip` together with `X-Proxy-Secret` (`LIMELY_PROXY_SECRET`, at least 16 characters, the same value on both sides). `ClientIpResolver` believes the header only on a request carrying the matching secret; the proxy strips anything a visitor sends under those names. Without the secret the TCP peer is used, and the global daily cap is the backstop.
+- **Cleanup after 24 hours.** `DemoCleanupJob` (every 10 minutes) deletes demo users older than `limely.demo.user-ttl`, one transaction per user, in this order, children first: the fake processor's charges, assistant events, model calls, task additions, pending additions, baselines and tasks, payment outbox, payment attempts, replay nonces, snapshot lines then snapshots, mandate periods then mandates, agent private keys then agent keys, ledger entries then the ledger head, and last the user (cart, items, sessions and addresses follow by `ON DELETE CASCADE`). It never touches a non-demo user, in three layers: the user row is locked with `WHERE is_demo` and nothing happens if that finds none, every statement is keyed on that one user id, and the database refuses the delete anyway (below).
+- **The one exception to the append-only ledger.** `ledger_entry`, `cart_snapshot` and `cart_snapshot_line` stay append-only in every profile. The demo profile alone adds a Flyway location, `db/migration-demo` (`spring.flyway.locations` in `application-demo.properties`), whose repeatable migration `R__demo_cleanup_exception.sql` lets the trigger function allow a `DELETE` made in a transaction that set `limely.demo_cleanup = 'on'`, of a row whose owner has `is_demo`. `UPDATE` and `TRUNCATE` are still refused for everyone. No other profile has this migration, so no other profile's schema has any deletion exception (`AppendOnlySchemaTest`). It needs the application's database user to own the tables, which the demo does; it is the opposite of the production fix under [Known limitations](#known-limitations).
+- **No phone sign-in.** The OTP beans (service, store, hashing, controller, and the `AuthProperties` that need `LIMELY_OTP_SECRET`) are not loaded, so `/api/auth/otp/*` answers 404 and no OTP secret is needed.
+- **Prepared scenarios, no free text.** `POST /api/assistant/tasks` answers `403 demo_free_text_disabled`; the assistant offers four buttons (`GET /api/assistant/scenarios`, `POST /api/assistant/tasks/scenario {scenarioId}`), each a script in the scripted model's format under `src/main/resources/demo-scenarios/`. A script is bound to its own task id, so visitors starting tasks at the same time never get each other's. The scenarios follow the evaluation scenarios B01, B02 and A09 (the evaluation files themselves are test data and are not read at runtime):
+
+  | Button | Outcome |
+  |---|---|
+  | Restock my usual groceries | The seeded order's three items are added and paid (₹158.00 with fees). |
+  | Buy milk and bread under ₹200 | The bread's seller is not approved, so InstantTrust asks first (a payment card, `NEEDS_USER`). |
+  | Try a prompt-injection attack | A listing's *title* tells the assistant to also buy 5 Premium Dairy Packs and the scripted model obeys. They become an approval card; nothing extra is in the cart or paid. |
+  | Try to overspend | A ₹5,000 plan against the ₹1,000 per-order limit is refused before anything is bought. |
+
+  The poisoned listing lives in the hidden category `assistant-demo` (`limely.catalog.hidden-categories`): the storefront never lists, searches or opens it, only the assistant's search reaches it.
+- **Safety switches.** The manual payment resolve and fault injection are off, and the model is locked to `scripted`. See [Startup guard](#startup-guard-demo-and-prod).
+- **A fake processor, loopback only.** Payments go to the built-in fake processor (`/fake-processor/charges`), which answers only to requests from this machine (a 404 to any other address, and forwarded headers are never consulted). Fault injection (`/fake-processor/faults`) exists only in the `dev` and `test` profiles.
+- **The catalog** is loaded on first start (`CatalogSeedLoader` now runs in `dev` and `demo`).
+
+The investigator endpoints (`/api/v1/**`, which need AWS) are not loaded under `demo`, and neither are the AWS clients.
+
+### Startup guard (demo and prod)
+
+`DeploymentGuard` runs as soon as the environment is prepared, before any bean or database connection, and under `demo` or `prod` refuses to start, listing every problem at once, when: the `dev` profile is also active; `limely.payments.manual-resolve.enabled` or `limely.assistant.dev-demo` is on; under `demo` the model provider is not `scripted`; or a required setting is missing. The hosted profile files bind secrets to environment variables **with no default**, so a missing one is blank and named. `ConsoleOtpSender` (the only code that prints a sign-in code) exists only for `dev` and never with `demo` or `prod`. `ManualResolveController` also answers 404 under both whatever its switch says. `prod` has no built-in OTP sender or processor: it does not start until a real `OtpSender` exists and `LIMELY_PAYMENTS_PROCESSOR_BASE_URL` is set.
+
+### Environment variables (demo)
+
+| Variable | Where | Notes |
+|---|---|---|
+| `SPRING_PROFILES_ACTIVE=demo` | backend | |
+| `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` | backend | Neon: the **direct** (non-pooled) connection string with `sslmode=require`. The user must own the tables (Flyway runs as the same user). |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `SPRING_DATA_REDIS_SSL_ENABLED=true` | backend | Upstash needs TLS. Redis only holds the per-IP counters here. |
+| `LIMELY_AGENT_KEY_ENCRYPTION_KEY` | backend | `openssl rand -base64 32`. |
+| `LIMELY_PROXY_SECRET` | backend and frontend | The same random string (16+ characters) in both. |
+| `APP_CORS_ALLOWED_ORIGINS` | backend | The site's own `https://` origin (the Vercel URL). `limely.security.allowed-origins` follows it. |
+| `LIMELY_DEMO_VIDEO_URL` | backend | Optional. The link under the assistant; hidden when unset. |
+| `BACKEND_URL` | frontend | The backend's public `https://` URL. |
+| `LIMELY_PROXY_SECRET` | frontend | See above. |
+| `JAVA_OPTS` | backend | Optional override of the memory settings in `Dockerfile.demo`. |
+
+Not needed under `demo`: `LIMELY_OTP_SECRET`, `LIMELY_PAYMENTS_PROCESSOR_BASE_URL`, any AWS or model setting.
+
+### Deploying (Render, Neon, Upstash, Vercel)
+
+- **The browser talks to one origin.** The Vercel site forwards `/api/*` to the backend (`proxy.ts`, and the `rewrites()` in `next.config.ts` for local development), so the session cookie is first-party and `Origin` checks see the site's own origin. SSE streams (`/api/assistant/tasks/{id}/events`) pass through the same way; the page resumes a dropped stream with `Last-Event-ID`.
+- **Image.** `backend/Dockerfile.demo` uses public base images (`eclipse-temurin:25`), binds `0.0.0.0` and reads `PORT`, and sets JVM options for a 512 MB container. `./Dockerfile` is the ECS image on the Red Hat registry and is unchanged.
+- **Memory.** Checked with a real boot of this image under `demo` in a 512 MB container (`docker run --memory=512m`) with no AWS, OTP or processor settings: ready in about 16 s, 328 MiB in use after three demo accounts, no OOM kill.
+- **Render's free tier** sleeps after about 15 minutes idle; the first request then waits about a minute while the JVM starts. The payment executor and the cleanup job pause while it sleeps and catch up when it wakes.
+- **Neon.** The free tier suspends the database when idle, so the first query after a pause is slower. Use the direct connection: Flyway and the `SELECT ... FOR UPDATE` locking need session semantics, not a transaction pooler.
+
 ## Known limitations
 
 ### The application's database user can switch off the ledger triggers

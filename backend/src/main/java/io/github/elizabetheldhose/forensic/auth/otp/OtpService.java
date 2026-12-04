@@ -21,6 +21,7 @@ import java.util.stream.Stream;
  */
 @Slf4j
 @Service
+@org.springframework.context.annotation.Profile("!demo")
 public class OtpService {
     private final OtpStore store;
     private final OtpCrypto crypto;

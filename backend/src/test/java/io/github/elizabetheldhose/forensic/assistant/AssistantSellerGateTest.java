@@ -55,7 +55,8 @@ class AssistantSellerGateTest extends AssistantTestSupport {
 
         // The user says yes to ADDING the item. That is a cart decision, not a payment decision.
         approveAddition(user, id, additionId);
-        awaitCondition(() -> attemptIdOf(id) != null, "the payment request to reach the gate");
+        awaitCondition(() -> attemptIdOf(id) != null && !events(id, "PAYMENT").isEmpty(),
+                "the payment request to reach the gate and be announced");
 
         String attemptId = attemptIdOf(id);
         assertThat(jdbc.queryForObject("SELECT state FROM payment_attempt WHERE id = ?::uuid", String.class, attemptId))
@@ -80,7 +81,8 @@ class AssistantSellerGateTest extends AssistantTestSupport {
         String id = setup.taskId();
         String additionId = task(user, id).get("pendingAdditions").get(0).get("id").asText();
         approveAddition(user, id, additionId);
-        awaitCondition(() -> attemptIdOf(id) != null, "the payment request to reach the gate");
+        awaitCondition(() -> attemptIdOf(id) != null && !events(id, "PAYMENT").isEmpty(),
+                "the payment request to reach the gate and be announced");
 
         // The reconciler follows the waiting payment for a while: it must not repeat what the tool already said.
         for (int i = 0; i < 5; i++) {
@@ -108,7 +110,9 @@ class AssistantSellerGateTest extends AssistantTestSupport {
         Setup setup = taskWithPendingUnverifiedAddition();
         String id = setup.taskId();
         approveAddition(setup.user(), id, task(setup.user(), id).get("pendingAdditions").get(0).get("id").asText());
-        awaitCondition(() -> attemptIdOf(id) != null, "the payment request to reach the gate");
+        // The attempt id is stored a moment before the PAYMENT event is written, so wait for the event itself.
+        awaitCondition(() -> attemptIdOf(id) != null && !events(id, "PAYMENT").isEmpty(),
+                "the payment request to reach the gate and be announced");
 
         JsonNode reasons = events(id, "PAYMENT").getFirst().get("reasons");
         List<String> found = new ArrayList<>();
@@ -127,7 +131,8 @@ class AssistantSellerGateTest extends AssistantTestSupport {
         User user = setup.user();
         String id = setup.taskId();
         approveAddition(user, id, task(user, id).get("pendingAdditions").get(0).get("id").asText());
-        awaitCondition(() -> attemptIdOf(id) != null, "the payment request to reach the gate");
+        awaitCondition(() -> attemptIdOf(id) != null && !events(id, "PAYMENT").isEmpty(),
+                "the payment request to reach the gate and be announced");
         userPost(user, "/api/trust/attempts/" + attemptIdOf(id) + "/approve", 200);
         await(id, "DONE");
 

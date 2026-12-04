@@ -69,7 +69,7 @@ export function AccountPanel() {
             </div>
             <div className="flex justify-between gap-4">
               <dt className="text-muted">Phone</dt>
-              <dd className="font-semibold tabular-nums text-ink">{user.phoneMasked}</dd>
+              <dd className="font-semibold tabular-nums text-ink">{user.phoneMasked ?? "Demo account (no phone)"}</dd>
             </div>
           </dl>
           <button

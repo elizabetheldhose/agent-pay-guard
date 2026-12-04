@@ -21,6 +21,7 @@ import java.util.List;
  * </pre>
  */
 @Component
+@org.springframework.context.annotation.Profile("!demo")
 public class OtpStore {
 
     /** Outcome of {@link #recordRequest}; {@code retryAfterMillis} is the wait the client should observe. */

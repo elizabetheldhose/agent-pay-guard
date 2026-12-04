@@ -18,7 +18,7 @@ import java.util.Set;
  * a fault already stored in the database is ignored, and every charge is handled normally.</p>
  */
 @Component
-@Profile({"dev", "test"})
+@Profile({"dev", "test", "demo"})
 class FaultGuard {
     static final Set<String> HOSTED_PROFILES = Set.of("demo", "prod", "production");
 

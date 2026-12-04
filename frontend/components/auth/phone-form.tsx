@@ -79,7 +79,7 @@ export function PhoneForm() {
           type="tel"
           inputMode="numeric"
           autoComplete="tel-national"
-          placeholder="98451 22107"
+          placeholder="10-digit mobile number"
           value={formatNational(digits)}
           onChange={(event) => {
             let raw = event.target.value.replace(/\D/g, "");

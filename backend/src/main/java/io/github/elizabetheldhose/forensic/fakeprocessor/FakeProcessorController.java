@@ -6,7 +6,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -28,17 +27,16 @@ import java.util.UUID;
  *   <li>{@code POST /fake-processor/charges {key, amountPaise, currency}}: 200 SUCCEEDED or 402
  *       DECLINED. The key is UNIQUE: a repeated key returns the stored result and never charges twice.</li>
  *   <li>{@code GET /fake-processor/charges/{key}}: 200 with the stored result, or 404 NOT_FOUND.</li>
- *   <li>{@code POST /fake-processor/faults {mode, sticky}}, {@code DELETE ... /faults}, {@code GET ... /faults}:
- *       fault injection, one-shot unless {@code sticky}. Faults apply to charge requests only.</li>
+ *   <li>Fault injection is in {@link FakeProcessorFaultController} (dev and test only, and only when
+ *       {@link FaultGuard} allows it). Under a hosted profile a stored fault is ignored, so the processor always
+ *       answers normally.</li>
  * </ul>
  */
 @RestController
 @RequestMapping("/fake-processor")
-@Profile({"dev", "test"})
+@Profile({"dev", "test", "demo"})
 class FakeProcessorController {
     record ChargeRequest(String key, Long amountPaise, String currency) {}
-
-    record FaultRequest(String mode, Boolean sticky) {}
 
     private final FakeProcessorStore store;
     private final FaultGuard faults;
@@ -102,44 +100,6 @@ class FakeProcessorController {
     ResponseEntity<List<Map<String, Object>>> all() {
         return ResponseEntity.ok().header("Cache-Control", "no-store")
                 .body(store.all().stream().map(FakeProcessorController::view).toList());
-    }
-
-    @PostMapping("/faults")
-    ResponseEntity<Map<String, Object>> setFault(@RequestBody FaultRequest request) {
-        if (!faults.allowed()) {
-            return faultsOff();
-        }
-        FaultMode mode;
-        try {
-            mode = FaultMode.valueOf(request.mode() == null ? "" : request.mode().toUpperCase());
-        } catch (IllegalArgumentException unknown) {
-            return reply(HttpStatus.BAD_REQUEST,
-                    Map.of("error", "mode must be one of " + List.of(FaultMode.values())));
-        }
-        store.setFault(mode, Boolean.TRUE.equals(request.sticky()));
-        return currentFault();
-    }
-
-    @DeleteMapping("/faults")
-    ResponseEntity<Map<String, Object>> clearFault() {
-        if (!faults.allowed()) {
-            return faultsOff();
-        }
-        store.setFault(FaultMode.NONE, false);
-        return currentFault();
-    }
-
-    @GetMapping("/faults")
-    ResponseEntity<Map<String, Object>> currentFault() {
-        if (!faults.allowed()) {
-            return faultsOff();
-        }
-        FakeProcessorStore.Fault fault = store.fault();
-        return reply(HttpStatus.OK, Map.of("mode", fault.mode().name(), "sticky", fault.sticky()));
-    }
-
-    private static ResponseEntity<Map<String, Object>> faultsOff() {
-        return reply(HttpStatus.NOT_FOUND, Map.of("error", "fault injection is not available here"));
     }
 
     private static Map<String, Object> view(Charge charge) {

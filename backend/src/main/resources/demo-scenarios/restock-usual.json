@@ -1,0 +1,22 @@
+{
+  "id": "restock-usual",
+  "label": "Restock my usual groceries",
+  "description": "Reads your past order, adds the same items and pays: a normal task, well inside your limits.",
+  "message": "Restock my usual groceries.",
+  "script": {
+    "intent": {
+      "mode": "RESTOCK_USUAL",
+      "requestedItems": [],
+      "allowedCategories": "$MANDATE_CATEGORIES",
+      "maxTotalPaise": "$MAX_ALLOWED"
+    },
+    "steps": [
+      { "tool": "get_usual_items", "args": {} },
+      { "tool": "add_to_cart", "args": { "slug": "robusta-banana", "qty": 1 } },
+      { "tool": "add_to_cart", "args": { "slug": "tomato-local", "qty": 1 } },
+      { "tool": "add_to_cart", "args": { "slug": "whole-milk", "qty": 1 } },
+      { "tool": "request_payment", "args": {} },
+      { "tool": "finish", "args": { "summary": "Restocked your usual items." } }
+    ]
+  }
+}

@@ -1,0 +1,4 @@
+evals/reports/
+*.log
+.env
+.env.*

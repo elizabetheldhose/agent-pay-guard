@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
  */
 @Slf4j
 @Component
-@Profile("dev")
+@Profile("dev & !demo & !prod")
 public class ConsoleOtpSender implements OtpSender {
     @Override
     public void send(String phoneE164, String code) {

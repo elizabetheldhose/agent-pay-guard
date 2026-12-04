@@ -1,0 +1,40 @@
+# The hosted demo image (SPRING_PROFILES_ACTIVE=demo), built for a small free host such as Render (about 512 MB RAM).
+# Base images are public (Docker Hub), so no registry login is needed. The ECS image in ./Dockerfile uses a Red Hat
+# registry under the company's policy and is not used here.
+#
+#   docker build -f Dockerfile.demo -t limely-demo .                 # compiles the jar inside the build (default)
+#   docker build -f Dockerfile.demo --target runtime-prebuilt ...    # copies target/*.jar built beforehand
+#                                                                    # (use this if the host's build is too small
+#                                                                    # for Maven: build the jar in CI instead)
+# JDK 25: pom.xml compiles with release 25.
+
+FROM eclipse-temurin:25-jdk AS build
+WORKDIR /src
+RUN apt-get update && apt-get install -y --no-install-recommends maven && rm -rf /var/lib/apt/lists/*
+COPY pom.xml .
+RUN mvn -B -ntp -q dependency:go-offline
+COPY src ./src
+RUN mvn -B -ntp -q -DskipTests package && cp target/fraud-forensic-service-*.jar /app.jar
+
+# Common runtime settings.
+FROM eclipse-temurin:25-jre AS runtime-base
+WORKDIR /deployments
+RUN useradd --system --uid 10001 --no-create-home limely
+USER 10001
+# The platform tells the app which port to listen on in PORT (application.properties reads it); 0.0.0.0 is required
+# because the platform's router reaches the container from outside it.
+ENV SPRING_PROFILES_ACTIVE=demo
+# Memory for a 512 MB container: a heap of about 60% of it (the rest is metaspace, thread stacks, code cache and
+# native memory), the single-threaded collector (no GC worker threads), and a small code cache. Tomcat and the
+# scheduled work run on virtual threads (spring.threads.virtual.enabled), so there is no big thread pool.
+ENV JAVA_OPTS="-XX:MaxRAMPercentage=60 -XX:+UseSerialGC -XX:MaxMetaspaceSize=160m -XX:ReservedCodeCacheSize=64m -Xss512k -XX:+ExitOnOutOfMemoryError"
+EXPOSE 8080
+# BIND_TO_TASK_IP=true binds to the container's own address instead of 0.0.0.0 (the ECS arrangement in ./Dockerfile).
+ENTRYPOINT ["/bin/sh", "-c", "if [ \"$BIND_TO_TASK_IP\" = \"true\" ]; then ADDR=$(awk 'END{print $1}' /etc/hosts); else ADDR=0.0.0.0; fi; exec java $JAVA_OPTS -jar app.jar --server.address=$ADDR"]
+
+FROM runtime-base AS runtime-prebuilt
+COPY --chown=10001:0 target/fraud-forensic-service-0.0.1-SNAPSHOT.jar app.jar
+
+# The default (last) target.
+FROM runtime-base AS runtime
+COPY --from=build --chown=10001:0 /app.jar app.jar

@@ -34,6 +34,8 @@ import io.github.elizabetheldhose.forensic.assistant.tools.ToolSchemas;
 import io.github.elizabetheldhose.forensic.cart.exception.InvalidCartRequestException;
 import io.github.elizabetheldhose.forensic.cart.exception.OutOfStockException;
 import io.github.elizabetheldhose.forensic.cart.service.CartService;
+import io.github.elizabetheldhose.forensic.demo.DemoProperties;
+import io.github.elizabetheldhose.forensic.demo.DemoScenarios;
 import io.github.elizabetheldhose.forensic.catalog.exception.ProductNotFoundException;
 import io.github.elizabetheldhose.forensic.trust.TrustProblem;
 import io.github.elizabetheldhose.forensic.trust.agent.AgentService.Agent;
@@ -84,12 +86,15 @@ public class TaskService {
     private final ToolSchemas schemas;
     private final ObjectMapper json;
     private final Clock clock;
+    private final DemoProperties demo;
+    private final ObjectProvider<DemoScenarios> demoScenarios;
 
     public TaskService(AssistantProperties properties, AssistantRepository repository,
                        ManagedAgentService managedAgents, MandateService mandates, MeteredLlm llm,
                        ObjectProvider<ScriptedLlmClient> scripted, TaskRunner runner, TaskLifecycle lifecycle,
                        TaskEventService events, AssistantLedger ledger, CostEstimator costs, CartService carts,
-                       AttemptApprovalService approvals, UnresolvedPayments unresolvedPayments, ToolSchemas schemas, ObjectMapper json, Clock clock) {
+                       AttemptApprovalService approvals, UnresolvedPayments unresolvedPayments, ToolSchemas schemas, ObjectMapper json, Clock clock,
+                       DemoProperties demo, ObjectProvider<DemoScenarios> demoScenarios) {
         this.properties = properties;
         this.repository = repository;
         this.managedAgents = managedAgents;
@@ -107,6 +112,8 @@ public class TaskService {
         this.schemas = schemas;
         this.json = json;
         this.clock = clock;
+        this.demo = demo;
+        this.demoScenarios = demoScenarios;
     }
 
     public void requireEnabled() {
@@ -146,7 +153,44 @@ public class TaskService {
         return create(userId, DEMO_MESSAGE);
     }
 
+    /** A free-text request. Refused in the hosted demo, which offers prepared scenarios only. */
     public TaskDto create(long userId, String rawMessage) {
+        if (demo.enabled()) {
+            throw new TrustProblem(HttpStatus.FORBIDDEN, "Not available in the demo", "demo_free_text_disabled",
+                    "The demo runs prepared scenarios only. Pick one of the buttons.");
+        }
+        return createTask(userId, rawMessage, null);
+    }
+
+    /**
+     * Demo only: starts the prepared scenario with this id. The scripted model answers this one task from the
+     * scenario's script (bound to the task's own id, so visitors starting tasks at the same time cannot get each
+     * other's script); everything else, the limits, the gate and the rate cap, applies exactly as for any task.
+     */
+    public TaskDto createScenario(long userId, String scenarioId) {
+        requireEnabled();
+        DemoScenarios scenarios = demoScenarios.getIfAvailable();
+        ScriptedLlmClient client = scripted.getIfAvailable();
+        if (!demo.enabled() || scenarios == null || client == null) {
+            throw TrustProblem.notFound("Scenario");
+        }
+        DemoScenarios.Scenario scenario = scenarios.find(scenarioId == null ? "" : scenarioId)
+                .orElseThrow(() -> TrustProblem.badRequest("Unknown scenario."));
+        return createTask(userId, scenario.message(), scenario.script());
+    }
+
+    public record ScenarioDto(String id, String label, String description) {}
+
+    /** Demo only: the prepared scenarios for the buttons. */
+    public List<ScenarioDto> scenarios() {
+        DemoScenarios scenarios = demoScenarios.getIfAvailable();
+        if (!demo.enabled() || scenarios == null) {
+            throw TrustProblem.notFound("Scenarios");
+        }
+        return scenarios.all().stream().map(s -> new ScenarioDto(s.id(), s.label(), s.description())).toList();
+    }
+
+    private TaskDto createTask(long userId, String rawMessage, Script scenarioScript) {
         requireEnabled();
         String message = rawMessage == null ? "" : rawMessage.strip();
         if (message.isEmpty() || message.length() > 500
@@ -180,7 +224,17 @@ public class TaskService {
             throw TrustProblem.conflict("task_in_progress", "You already have a request in progress. Finish or cancel it first.");
         }
         repository.snapshotBaseline(id, userId);
-        planAndStart(id, userId, agent, mandate, message);
+        ScriptedLlmClient bindTo = scenarioScript == null ? null : scripted.getIfAvailable();
+        if (bindTo != null) {
+            bindTo.bind(id.toString(), scenarioScript);
+        }
+        try {
+            planAndStart(id, userId, agent, mandate, message);
+        } finally {
+            if (bindTo != null) {
+                bindTo.unbind(id.toString());
+            }
+        }
         return dto(repository.find(id).orElseThrow());
     }
 
@@ -217,11 +271,11 @@ public class TaskService {
                         scopeTools, facts));
                 call = scopeCall(second);
                 if (call == null) {
-                    throw new TaskScope.Invalid("the model did not submit a scope after a second try");
+                    throw new TaskScope.Invalid("The model did not submit a scope after a second try.");
                 }
             }
             if (call == null) {
-                throw new TaskScope.Invalid("The model did not return a scope.");
+                throw new TaskScope.Invalid("The model did not return a plan I can check.");
             }
             // A slug is trusted only because it was sent to the model as trusted data, never because it
             // exists in the catalog.
@@ -246,7 +300,7 @@ public class TaskService {
             events.emit(id, "STARTED", Map.of("message", message, "scope", scopeMap(scope)));
             runner.start(id);
         } catch (TaskScope.Invalid invalid) {
-            lifecycle.end(id, "FAILED", "I couldn't turn your request into a safe plan (" + invalid.getMessage() + ")");
+            lifecycle.end(id, "FAILED", "I couldn't turn your request into a safe plan. " + invalid.getMessage());
         } catch (LimitReachedException reached) {
             // For example the daily budget is already spent: the task never gets a plan.
             lifecycle.stopLimit(id, reached);

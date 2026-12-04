@@ -23,6 +23,7 @@ import software.amazon.awssdk.services.sqs.SqsClient;
  * No credentials are hard-coded here.</p>
  */
 @Configuration
+@org.springframework.context.annotation.Profile("!demo")
 public class AwsConfig {
 
     @Value("${aws.region:ap-south-1}")

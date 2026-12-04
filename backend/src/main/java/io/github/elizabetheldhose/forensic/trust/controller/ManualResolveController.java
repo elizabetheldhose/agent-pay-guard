@@ -38,18 +38,21 @@ public class ManualResolveController {
     private final ShopperSessionService sessions;
     private final PaymentResultService results;
     private final ManualResolveSwitch enabled;
+    /** The demo and prod profiles never allow it, whatever the switch says: a second layer behind the startup guard. */
+    private final boolean hostedProfile;
 
     public ManualResolveController(ShopperSessionService sessions, PaymentResultService results,
-                                   ManualResolveSwitch enabled) {
+                                   ManualResolveSwitch enabled, org.springframework.core.env.Environment environment) {
         this.sessions = sessions;
         this.results = results;
         this.enabled = enabled;
+        this.hostedProfile = io.github.elizabetheldhose.forensic.config.DeploymentGuard.hosted(environment);
     }
 
     @PostMapping("/{id}/resolve")
     public ResponseEntity<ResolveResponse> resolve(@PathVariable UUID id, @RequestBody ResolveRequest body,
                                                    HttpServletRequest request) {
-        if (!enabled.enabled()) {
+        if (hostedProfile || !enabled.enabled()) {
             throw TrustProblem.notFound("Route");
         }
         long userId = sessions.lookup(request).userId().orElseThrow(NotSignedInException::new);

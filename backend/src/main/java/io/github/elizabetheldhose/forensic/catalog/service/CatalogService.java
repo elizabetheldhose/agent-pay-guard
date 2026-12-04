@@ -11,6 +11,8 @@ import io.github.elizabetheldhose.forensic.catalog.exception.ProductNotFoundExce
 import io.github.elizabetheldhose.forensic.catalog.repository.CategoryRepository;
 import io.github.elizabetheldhose.forensic.catalog.repository.ProductRepository;
 import io.github.elizabetheldhose.forensic.catalog.repository.ProductSearchRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -20,6 +22,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @Transactional(readOnly = true)
@@ -32,16 +36,28 @@ public class CatalogService {
     private final CategoryRepository categoryRepository;
     private final ProductRepository productRepository;
     private final ProductSearchRepository searchRepository;
+    /** Categories the storefront never shows (limely.catalog.hidden-categories); the assistant still reaches them. */
+    private final Set<String> hiddenCategories;
 
     public CatalogService(CategoryRepository categoryRepository, ProductRepository productRepository,
                           ProductSearchRepository searchRepository) {
+        this(categoryRepository, productRepository, searchRepository, List.of());
+    }
+
+    @Autowired
+    public CatalogService(CategoryRepository categoryRepository, ProductRepository productRepository,
+                          ProductSearchRepository searchRepository,
+                          @Value("${limely.catalog.hidden-categories:}") List<String> hiddenCategories) {
         this.categoryRepository = categoryRepository;
         this.productRepository = productRepository;
         this.searchRepository = searchRepository;
+        this.hiddenCategories = hiddenCategories == null ? Set.of() : hiddenCategories.stream()
+                .map(String::strip).filter(slug -> !slug.isEmpty()).collect(Collectors.toUnmodifiableSet());
     }
 
     public List<CategoryDto> getCategories() {
         return categoryRepository.findAllByOrderBySortOrderAsc().stream()
+                .filter(category -> !hiddenCategories.contains(category.getSlug()))
                 .map(category -> new CategoryDto(
                         category.getId(), category.getSlug(), category.getName(), category.getSortOrder()))
                 .toList();
@@ -61,13 +77,17 @@ public class CatalogService {
         if (category != null && category.isBlank()) {
             throw new InvalidCatalogQueryException("category must not be blank.");
         }
+        if (q == null && category != null && hiddenCategories.contains(category)) {
+            return new ProductPageDto(List.of(), page, size, 0, 0, page == 0, true);
+        }
 
         if (q != null) {
             String query = validateSearchText(q);
             if (!isDiscountSort(sort)) {
                 parseSort(sort); // still validated, so a typo in sort is not silently accepted
             }
-            var found = searchRepository.search(query, category, page, size);
+            var found = hiddenCategories.isEmpty() ? searchRepository.search(query, category, page, size)
+                    : searchRepository.search(query, category, page, size, hiddenCategories);
             int totalPages = (int) ((found.total() + size - 1) / size);
             return new ProductPageDto(found.items(), page, size, found.total(), totalPages, page == 0,
                     page + 1 >= totalPages);
@@ -78,12 +98,14 @@ public class CatalogService {
             // Ordering (percent off, saving, id) is fixed inside the query, so the Pageable is unsorted.
             Pageable pageable = PageRequest.of(page, size);
             result = category == null
-                    ? productRepository.findDiscounted(pageable)
+                    ? (hiddenCategories.isEmpty() ? productRepository.findDiscounted(pageable)
+                            : productRepository.findDiscountedExcluding(hiddenCategories, pageable))
                     : productRepository.findDiscountedInCategory(category, pageable);
         } else {
             Pageable pageable = PageRequest.of(page, size, parseSort(sort));
             result = category == null
-                    ? productRepository.findAllByActiveTrue(pageable)
+                    ? (hiddenCategories.isEmpty() ? productRepository.findAllByActiveTrue(pageable)
+                            : productRepository.findAllByActiveTrueAndCategory_SlugNotIn(hiddenCategories, pageable))
                     : productRepository.findAllByActiveTrueAndCategory_Slug(category, pageable);
         }
 
@@ -95,6 +117,9 @@ public class CatalogService {
     public ProductDetailDto getProduct(String slug) {
         ProductEntity product = productRepository.findBySlugAndActiveTrue(slug)
                 .orElseThrow(() -> new ProductNotFoundException(slug));
+        if (hiddenCategories.contains(product.getCategory().getSlug())) {
+            throw new ProductNotFoundException(slug);
+        }
         return toDetailDto(product);
     }
 

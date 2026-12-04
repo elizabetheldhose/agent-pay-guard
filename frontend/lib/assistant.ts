@@ -274,3 +274,14 @@ export function useTaskEvents(taskId: string | null): { events: AssistantEvent[]
   if (state.taskId !== taskId) return { events: [], finished: false };
   return { events: state.events, finished: state.finished };
 }
+
+// ---- Hosted demo: prepared scenarios instead of free text ---------------------------------------
+
+export interface DemoScenario {
+  id: string;
+  label: string;
+  description: string;
+}
+
+export const getDemoScenarios = () => request<DemoScenario[]>("/scenarios");
+export const startScenario = (scenarioId: string) => post<Task>("/tasks/scenario", { scenarioId });

@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Slf4j
 @Validated
 @RestController
+@org.springframework.context.annotation.Profile("!demo")
 @RequiredArgsConstructor
 @RequestMapping("/api/v1/uploads")
 public class UploadController {

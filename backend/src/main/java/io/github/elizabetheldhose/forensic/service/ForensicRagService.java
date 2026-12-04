@@ -45,6 +45,7 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 @Service
+@org.springframework.context.annotation.Profile("!demo")
 public class ForensicRagService {
 
     /**

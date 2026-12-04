@@ -35,6 +35,7 @@ import java.io.IOException;
 @Slf4j
 @Validated
 @RestController
+@org.springframework.context.annotation.Profile("!demo")
 @RequiredArgsConstructor
 @RequestMapping("/api/v1/forensics")
 public class ForensicChatController {
