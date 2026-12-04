@@ -216,8 +216,25 @@ The partial unique index `uq_payment_attempt_user_unresolved` (V12) is the guara
 **The fake processor** (package `fakeprocessor`) exists **only under the `dev` and `test` profiles**: under any other profile it has no beans and no endpoints, and the application still needs a real `processor.base-url` to start. The dev profile points the URL at the built-in fake. The executor reaches it only over HTTP, never by a Java call; its tables are in their own schema `fake_processor` (own Flyway history).
 
 - `POST /fake-processor/charges {key, amountPaise, currency}` and `GET /fake-processor/charges/{key}`. The key is unique: a repeated key returns the stored result and never charges twice.
-- `POST /fake-processor/faults {mode, sticky}`, `DELETE ...`, `GET ...`. Modes: `DECLINE`, `TIMEOUT_NO_CHARGE`, `CHARGE_THEN_TIMEOUT` (charge, then stall past the client timeout), `ERROR_500_AFTER_CHARGE`, `ERROR_500_NO_CHARGE`, `SLOW`. One-shot unless `sticky`.
+- `POST /fake-processor/faults {mode, sticky}`, `DELETE ...`, `GET ...`. Modes: `DECLINE`, `TIMEOUT_NO_CHARGE`, `CHARGE_THEN_TIMEOUT` (charge, then stall past the client timeout), `ERROR_500_AFTER_CHARGE`, `ERROR_500_NO_CHARGE`, `SLOW`. One-shot unless `sticky`.  **Fault modes are for local use only.** They need the explicit opt-in `limely.fake-processor.faults.enabled=true` (default `false`; `application-dev.properties` and the test setup turn it on) **and** no hosted profile (`demo`, `prod`, `production`) among the active profiles; a hosted profile always wins over the opt-in. Otherwise the three fault endpoints answer 404 and a fault already stored in the database is ignored, so **hosted payments always succeed**. When you deploy the public demo, activate the `demo` profile (for example `SPRING_PROFILES_ACTIVE=dev,demo`) or leave `limely.fake-processor.faults.enabled` unset. See `FaultGuard`, `FaultGuardTest` and `HostedPaymentsAlwaysSucceedTest`.
 - A test-only crash hook (`PaymentCrashHook`) throws after a successful charge and before the result is saved, to simulate the executor dying at the worst moment.
+
+**Paying for your own cart (human checkout, migration `V14__human_payments.sql`).** A signed-in user pays for their WHOLE cart. Their session identifies them and paying is their own consent, so there is no mandate, no weekly budget and no agent signature. Everything after that is the pipeline above: `cart_snapshot` (agent null) → `payment_attempt` stored directly as `APPROVED` → outbox → exactly-once executor → processor → ledger → `PaymentCartClearer` on `SUCCEEDED`.
+
+- `payment_attempt.payer` is `AGENT` or `USER`. A `USER` row has no `agent_id`, `mandate_id` or `reserved_period_start` (a CHECK enforces the shape; existing rows are `AGENT`), and reserves nothing, so a failed payment releases nothing and keeps the cart.
+- One unresolved payment per user (V12) covers both payers: while an agent payment is `UNKNOWN`/`MANUAL_REVIEW`, checkout answers 409 `payment_in_progress` ("Your previous payment is still being confirmed."), and the gate and the assistant refuse while a human payment is unresolved. Checkout also answers 409 `assistant_task_active` ("Limely Assistant is working on your cart.") while an assistant task is `RUNNING`, `AWAITING_USER` or `PAYING`.
+- Idempotency: one `Idempotency-Key` per checkout attempt. The same key returns the payment it created and never makes a second one (a double click, a refresh or a retry). The key is stored as `u:` + a hash of the user id and key, so it cannot collide with another user's key or an agent's. A refused checkout (empty cart 422 `cart_empty`, changed cart 409 `cart_changed`, blockers above) stores nothing.
+- Ledger: `CHECKOUT_STARTED` (payer `USER`, no agent or mandate; InstantTrust never "decided" this payment), then the same `PAYMENT_*` and `PAYMENT_CART_CLEARED` entries as an agent payment. Every payment entry now records `payer`.
+
+| Endpoint | |
+| --- | --- |
+| `GET /api/checkout` | the cart to be paid, and `blocker` (null, or why Pay must not be offered) |
+| `POST /api/checkout` | header `Idempotency-Key`, body `{"expectedTotalPaise": n}` (the total the user saw). 202 with the payment |
+| `GET /api/checkout/payments/{id}` | the user's own payment, to poll until settled |
+| `GET /api/orders?payer=all\|agents\|me&limit=20&before=<cursor>` | paid orders, newest first, with the payer; `nextBefore` is the cursor for the next page |
+| `GET /api/orders/{id}` | items, quantities, amounts, fees, time, payer, status and the related ledger entries |
+
+There is no orders table: an order is a `SUCCEEDED` approved payment read through its snapshot, whoever paid. Every query is scoped to the session's user; another user's order is a 404. Human purchases count toward "order again" and the assistant's usual items.
 
 **Deploying.** Set `LIMELY_PAYMENTS_PROCESSOR_BASE_URL` for the real processor. Nothing in this repository talks to a real one yet.
 

@@ -75,10 +75,10 @@ public class PaymentResultService {
             }
             case DECLINED -> {
                 payments.finish(row.attemptId(), "FAILED", now, "declined by the processor");
-                mandates.release(row.mandateId(), row.reservedPeriodStart(), row.amountPaise());
+                long released = release(row);
                 Map<String, Object> extra = new LinkedHashMap<>();
                 extra.put("via", via);
-                extra.put("releasedPaise", row.amountPaise());
+                extra.put("releasedPaise", released);
                 if (wasUnknown) {
                     extra.put("result", "FAILED");
                     ledger.append("PAYMENT_RECONCILED", row, from, "FAILED", extra);
@@ -120,14 +120,14 @@ public class PaymentResultService {
         resolved.put("result", result);
         resolved.put("resolvedBy", "USER");
         resolved.put("note", note == null ? "" : note);
-        resolved.put("releasedPaise", succeeded ? 0L : row.amountPaise());
+        resolved.put("releasedPaise", succeeded || !row.reservesBudget() ? 0L : row.amountPaise());
         // Lock order: attempt+outbox (locked above) -> mandate_period -> ledger head, so the release comes first.
         Map<String, Object> cleared = null;
         if (succeeded) {
             cleared = settleSucceeded(row, now);
         } else {
             payments.finish(row.attemptId(), "FAILED", now, "resolved manually: not paid");
-            mandates.release(row.mandateId(), row.reservedPeriodStart(), row.amountPaise());
+            release(row);
         }
         ledger.append("PAYMENT_MANUAL_RESOLVED", row, "MANUAL_REVIEW", result, resolved);
         if (succeeded) {
@@ -135,8 +135,22 @@ public class PaymentResultService {
             ledger.cartCleared(row, cleared);
         } else {
             ledger.append("PAYMENT_FAILED", row, "MANUAL_REVIEW", "FAILED",
-                    Map.of("via", "MANUAL", "releasedPaise", row.amountPaise()));
+                    Map.of("via", "MANUAL", "releasedPaise", row.reservesBudget() ? row.amountPaise() : 0L));
         }
+    }
+
+    /**
+     * Gives an agent payment's reserved amount back to the week it was reserved in. A person's own payment never
+     * reserved anything, so there is nothing to give back.
+     *
+     * @return the amount released (0 for a USER payment)
+     */
+    private long release(PaymentRow row) {
+        if (!row.reservesBudget()) {
+            return 0L;
+        }
+        mandates.release(row.mandateId(), row.reservedPeriodStart(), row.amountPaise());
+        return row.amountPaise();
     }
 
     /**
