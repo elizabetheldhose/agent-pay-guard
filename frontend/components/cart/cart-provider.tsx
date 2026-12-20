@@ -18,6 +18,7 @@ import {
   type Cart,
   type CartLine,
 } from "@/lib/cart";
+import { pluralize } from "@/lib/plural";
 
 type CartStatus = "loading" | "ready" | "error";
 
@@ -55,7 +56,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       setAnnouncement(
         next.itemCount === 0
           ? "Your cart is empty"
-          : `${next.itemCount} ${next.itemCount === 1 ? "item" : "items"} in cart`,
+          : `${pluralize(next.itemCount, "item")} in cart`,
       );
     }
   }, []);

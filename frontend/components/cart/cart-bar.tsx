@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ChevronRight, ShoppingBasket } from "lucide-react";
 import { useCart } from "@/components/cart/cart-provider";
 import { formatPaise } from "@/lib/api";
+import { pluralize } from "@/lib/plural";
 
 /**
  * Floating "View cart" bar for shop pages. Hidden while the cart is empty or still loading.
@@ -29,7 +30,7 @@ export function CartBar({
         </span>
         <span className="flex flex-col leading-tight">
           <span className="text-sm font-bold">
-            {cart.itemCount} {cart.itemCount === 1 ? "item" : "items"}
+            {pluralize(cart.itemCount, "item")}
           </span>
           <span className="text-xs text-white/85">
             {formatPaise(cart.bill.toPayPaise)} to pay

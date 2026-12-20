@@ -27,6 +27,7 @@ import {
   type CheckoutPreview,
 } from "@/lib/checkout";
 import { TrustRequestError } from "@/lib/trust";
+import { pluralize } from "@/lib/plural";
 
 type Load = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; preview: CheckoutPreview };
 
@@ -383,7 +384,7 @@ function ItemsSummary({ lines, itemCount }: { lines: Line[]; itemCount: number }
     <section aria-labelledby="checkout-items" className="mt-4 rounded-2xl border border-line bg-white p-4">
       <div className="flex items-center justify-between gap-3">
         <h2 id="checkout-items" className="font-heading text-base font-bold text-ink">
-          {itemCount} {itemCount === 1 ? "item" : "items"}
+          {pluralize(itemCount, "item")}
         </h2>
         <button
           type="button"

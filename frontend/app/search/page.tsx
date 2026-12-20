@@ -12,12 +12,13 @@ import {
   MIN_QUERY_LENGTH,
   searchPageUrl,
 } from "@/lib/search";
+import { pluralize } from "@/lib/plural";
 
 const PAGE_SIZE = 20;
 
 export default function SearchPage(props: PageProps<"/search">) {
   return (
-    <main className="mx-auto min-h-screen w-full max-w-md px-4 pb-44 pt-5 sm:px-5">
+    <main className="mx-auto min-h-screen w-full max-w-md px-4 pb-[calc(13rem+env(safe-area-inset-bottom))] pt-5 sm:px-5">
       {/* searchParams is runtime data, so everything that reads it streams in behind the Suspense. */}
       <Suspense
         fallback={
@@ -110,8 +111,7 @@ async function Results({ query, page }: { query: string; page: number }) {
   return (
     <>
       <p className="mt-5 text-sm text-muted">
-        {result.totalElements}{" "}
-        {result.totalElements === 1 ? "result" : "results"} for “{query}”
+        {pluralize(result.totalElements, "result")} for “{query}”
       </p>
       <section
         aria-label={`Results for ${query}`}

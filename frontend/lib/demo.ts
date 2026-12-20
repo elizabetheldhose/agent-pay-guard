@@ -27,3 +27,6 @@ export async function fetchDemoConfig(): Promise<DemoConfig> {
 export function startDemo() {
   return authRequest<User>("/demo/start", { method: "POST" });
 }
+
+/** Shown on the order the demo seeds for a new account, so it is not mistaken for a repeat charge. */
+export const EARLIER_ORDER_LABEL = "Earlier order · demo history";

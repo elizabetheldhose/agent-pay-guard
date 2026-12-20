@@ -79,6 +79,15 @@ describe("approvalReasons: plain words for each NEEDS_USER reason", () => {
     ]);
   });
 
+  it("says which cart line each seller reason is about", () => {
+    expect(
+      approvalReasons([
+        { code: "SELLER_UNVERIFIED", sellerName: "GreenCart Traders", lines: ["Bread"] },
+        { code: "NEW_SELLER", sellerName: "GreenCart Traders", lines: ["Bread", "Jam"] },
+      ]),
+    ).toEqual(["GreenCart Traders isn't verified (Bread)", "GreenCart Traders isn't in your allowed sellers (Bread, Jam)"]);
+  });
+
   it("names the seller who is not allowed", () => {
     expect(approvalReasons([{ code: "NEW_SELLER", sellerName: "Corner Shop" }])).toEqual([
       "Corner Shop isn't in your allowed sellers",

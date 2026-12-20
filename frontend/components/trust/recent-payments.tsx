@@ -1,5 +1,7 @@
 import { Check, Clock, ShieldAlert, X } from "lucide-react";
+import { useDemo } from "@/components/demo/demo-provider";
 import { formatPaise } from "@/lib/api";
+import { EARLIER_ORDER_LABEL } from "@/lib/demo";
 import type { ExecutionState, Payment } from "@/lib/trust";
 
 const timeFormat = new Intl.DateTimeFormat("en-IN", {
@@ -50,6 +52,9 @@ const PRESENTATION: Record<ExecutionState, Presentation> = {
 };
 
 export function RecentPayments({ payments }: { payments: Payment[] }) {
+  const demo = useDemo()?.demo === true;
+  // In the demo the seeded order is the account's oldest payment: the last row of a list that is not cut off.
+  const earliest = demo && payments.length < 20 ? payments[payments.length - 1]?.attemptId : null;
   return (
     <section aria-labelledby="payments-heading" className="rounded-[28px] border border-line bg-white p-6">
       <h2
@@ -73,7 +78,10 @@ export function RecentPayments({ payments }: { payments: Payment[] }) {
                 {view.label}
               </p>
               {view.hint && <p className="mt-2 text-sm leading-6 text-muted">{view.hint}</p>}
-              <p className="mt-1 text-xs text-muted">{timeFormat.format(new Date(payment.createdAt))}</p>
+              <p className="mt-1 text-xs text-muted">
+                {timeFormat.format(new Date(payment.createdAt))}
+                {payment.attemptId === earliest && <span className="ml-2 font-semibold text-ink">{EARLIER_ORDER_LABEL}</span>}
+              </p>
             </li>
           );
         })}

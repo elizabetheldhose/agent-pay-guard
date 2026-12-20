@@ -11,7 +11,7 @@ import { ProductImage } from "@/components/product-image";
 import { formatPaise } from "@/lib/api";
 import { DEMO_ADDRESS } from "@/lib/checkout";
 import { getOrder, productImageForSlug, type OrderDetail } from "@/lib/orders";
-import { LEDGER_LABELS, verifyLedger, type LedgerVerification } from "@/lib/trust";
+import { ledgerLabel, verifyLedger, type LedgerVerification } from "@/lib/trust";
 
 const dateTimeFormat = new Intl.DateTimeFormat("en-IN", {
   day: "numeric",
@@ -55,7 +55,7 @@ export function OrderDetailView() {
   }, [id]);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 px-5 pb-28 pt-6">
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 px-5 pb-[calc(8rem+env(safe-area-inset-bottom))] pt-6">
       {!placed && (
         <Link
           href="/orders"
@@ -242,7 +242,7 @@ function AuditTrail({ order }: { order: OrderDetail }) {
       <ol className="mt-3 space-y-3 border-l-2 border-line pl-4">
         {order.ledger.map((entry) => (
           <li key={entry.seq} className="text-sm">
-            <p className="font-semibold text-ink">{LEDGER_LABELS[entry.type] ?? entry.type}</p>
+            <p className="font-semibold text-ink">{ledgerLabel(entry.type)}</p>
             <p className="text-xs text-muted">
               <time dateTime={entry.createdAt}>{stepTimeFormat.format(new Date(entry.createdAt))}</time> · #{entry.seq} ·{" "}
               <span title="Start of this entry’s hash" className="font-mono">

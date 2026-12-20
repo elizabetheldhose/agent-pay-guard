@@ -26,7 +26,7 @@ export default async function HomePage() {
     productResult.status === "fulfilled" ? productResult.value.content : null;
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-md px-4 pb-44 pt-5 sm:px-5">
+    <main className="mx-auto min-h-screen w-full max-w-md px-4 pb-[calc(13rem+env(safe-area-inset-bottom))] pt-5 sm:px-5">
       <header>
         <div className="flex items-center justify-between">
           <Link

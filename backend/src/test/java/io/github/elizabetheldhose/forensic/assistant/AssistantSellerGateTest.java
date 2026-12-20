@@ -118,6 +118,8 @@ class AssistantSellerGateTest extends AssistantTestSupport {
         List<String> found = new ArrayList<>();
         for (JsonNode reason : reasons) {
             found.add(reason.get("code").asText() + ":" + reason.get("sellerName").asText());
+            // Each seller reason names the cart line(s) it is about, read from the stored snapshot.
+            assertThat(reason.get("lines")).isNotEmpty();
         }
         // The unverified seller is also outside this mandate's allowlist, so both reasons are listed.
         assertThat(found).containsExactlyInAnyOrder("SELLER_UNVERIFIED:Unverified Traders",

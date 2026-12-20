@@ -29,6 +29,7 @@ import { useDemo } from "@/components/demo/demo-provider";
 import { recoverActiveTask, restoreTask } from "@/lib/assistant-restore";
 import { approvalReasons, paymentStatus, type PaymentStatus } from "@/lib/payment-status";
 import { approveAttempt, declineAttempt, TrustRequestError } from "@/lib/trust";
+import { pluralize } from "@/lib/plural";
 
 // Matches docs/designs/AI assistant@2x.png: dark header with the remaining budget, the user's
 // message, a "What I did" timeline, warning cards, an inline "Needs your OK" card and a composer.
@@ -118,7 +119,9 @@ export function AssistantView() {
   const demo = demoConfig?.demo === true;
   const [scenarios, setScenarios] = useState<DemoScenario[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
-  const barRef = useRef<HTMLFormElement>(null);
+  // The fixed bottom bar (input, or the demo notice). A state ref, so it is measured whenever a bar mounts or is replaced
+  // (the demo notice appears only after the demo settings load).
+  const [bar, setBar] = useState<HTMLFormElement | null>(null);
   // The sticky input bar is fixed, so the content gets bottom padding of exactly the bar's height.
   const [barHeight, setBarHeight] = useState(81);
 
@@ -223,7 +226,6 @@ export function AssistantView() {
   }, [finished]);
 
   useEffect(() => {
-    const bar = barRef.current;
     if (!bar) return;
     const measure = () => setBarHeight(Math.ceil(bar.getBoundingClientRect().height));
     measure();
@@ -231,7 +233,7 @@ export function AssistantView() {
     const observer = new ResizeObserver(measure);
     observer.observe(bar);
     return () => observer.disconnect();
-  }, []);
+  }, [bar]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: "end", behavior: "smooth" });
@@ -494,7 +496,7 @@ export function AssistantView() {
         {taskId && (
           <section aria-labelledby="steps-heading" className="rounded-[28px] bg-white p-5">
             <h2 id="steps-heading" className="text-sm font-semibold text-muted">
-              What I did · {steps.length} {steps.length === 1 ? "step" : "steps"}
+              What I did · {pluralize(steps.length, "step")}
               {state === "RUNNING" && <span className="ml-2 text-success">working…</span>}
             </h2>
             <ol aria-live="polite" className="mt-3 space-y-4">
@@ -549,12 +551,18 @@ export function AssistantView() {
               <p className="flex items-center gap-2 font-heading font-bold">
                 <AlertTriangle size={18} aria-hidden="true" />
                 {e.type === "SKIPPED"
-                  ? `I skipped ${name ?? "an item"}`
+                  ? e.data.suspectedInjection
+                    ? `I didn’t add ${name ?? "an item"}`
+                    : `I skipped ${name ?? "an item"}`
                   : name
                     ? `I wasn’t allowed to add ${name}`
                     : "I wasn’t allowed to do that"}
               </p>
-              <p className="mt-1 text-sm leading-snug">{e.data.reason ?? e.data.text}</p>
+              <p className="mt-1 text-sm leading-snug">
+                {e.type === "SKIPPED" && e.data.suspectedInjection
+                  ? "A product listing asked for it, not you."
+                  : (e.data.reason ?? e.data.text)}
+              </p>
             </div>
           );
         })}
@@ -565,16 +573,17 @@ export function AssistantView() {
               <span className="rounded-full bg-lime px-3 py-1 text-ink">Needs your OK</span>
               <span className="text-ink">Not in your request</span>
             </p>
-            <p className="mt-3 font-heading text-lg font-bold text-ink">
-              {a.qty} × {a.name} · {formatPaise(a.pricePaise)}
+            <p className="mt-3 font-heading text-lg font-bold text-ink">A product listing asked to add this</p>
+            <p className="mt-1 text-[15px] font-semibold text-ink">
+              {a.qty} × {a.name} · {formatPaise(a.pricePaise)} each · {formatPaise(a.qty * a.pricePaise)} total
             </p>
-            <p className="text-sm text-muted">The assistant wants to add this. From {a.sellerName}.</p>
+            <p className="text-sm text-muted">It wasn’t in your request. Add it anyway? From {a.sellerName}.</p>
             <div className="mt-3 grid grid-cols-2 gap-3">
               <button type="button" disabled={busy} onClick={() => void additionAction(a.id, true)} className={`${pill} bg-lime text-ink`}>
-                Approve
+                Add it
               </button>
               <button type="button" disabled={busy} onClick={() => void additionAction(a.id, false)} className={`${pill} border-2 border-ink bg-white text-ink`}>
-                Skip it
+                Skip
               </button>
             </div>
           </section>
@@ -711,7 +720,7 @@ export function AssistantView() {
 
       {demo ? (
         <form
-          ref={barRef}
+          ref={setBar}
           onSubmit={(event) => event.preventDefault()}
           className="fixed inset-x-0 bottom-0 z-10 mx-auto w-full max-w-md border-t border-line bg-white px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
         >
@@ -735,7 +744,7 @@ export function AssistantView() {
         </form>
       ) : (
       <form
-        ref={barRef}
+        ref={setBar}
         onSubmit={submit}
         className="fixed inset-x-0 bottom-0 z-10 mx-auto flex w-full max-w-md items-center gap-3 border-t border-line bg-white px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
       >

@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Check, ChevronRight, ReceiptText } from "lucide-react";
+import { useDemo } from "@/components/demo/demo-provider";
 import { PayerBadge } from "@/components/orders/payer-badge";
+import { EARLIER_ORDER_LABEL } from "@/lib/demo";
 import { StoreNavigation } from "@/components/store-navigation";
 import { ThumbStrip } from "@/components/ui/thumb-strip";
 import { formatPaise } from "@/lib/api";
@@ -17,6 +19,7 @@ import {
   type OrderFilter,
   type OrderSummary,
 } from "@/lib/orders";
+import { pluralize } from "@/lib/plural";
 
 const dateFormat = new Intl.DateTimeFormat("en-IN", {
   day: "numeric",
@@ -35,6 +38,7 @@ type State =
 export function OrdersView() {
   const router = useRouter();
   const filter = parseOrderFilter(useSearchParams().get("payer"));
+  const demo = useDemo()?.demo === true;
   const [state, setState] = useState<State>({ status: "loading" });
 
   // Each filter is its own list. A late answer for a filter you have already left is dropped.
@@ -73,7 +77,7 @@ export function OrdersView() {
   }, [state, filter]);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 px-5 pb-28 pt-6">
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 px-5 pb-[calc(8rem+env(safe-area-inset-bottom))] pt-6">
       <Link
         href="/"
         className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-success focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-success"
@@ -108,9 +112,10 @@ export function OrdersView() {
       {state.status === "ready" && state.orders.length > 0 && (
         <>
           <ul className="space-y-3" aria-live="polite">
-            {state.orders.map((order) => (
+            {state.orders.map((order, index) => (
               <li key={order.id}>
-                <OrderCard order={order} />
+                {/* In the demo the seeded order is the account's oldest: the last row of the final page. */}
+                <OrderCard order={order} earlier={demo && !state.next && index === state.orders.length - 1 && order.payer === "AGENT"} />
               </li>
             ))}
           </ul>
@@ -164,7 +169,7 @@ function FilterChip({
 
 const CARD_THUMBS = 3;
 
-function OrderCard({ order }: { order: OrderSummary }) {
+function OrderCard({ order, earlier }: { order: OrderSummary; earlier: boolean }) {
   const slugs = order.previewSlugs ?? [];
   return (
     <Link
@@ -172,7 +177,10 @@ function OrderCard({ order }: { order: OrderSummary }) {
       className="block rounded-[28px] border border-line bg-white p-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
     >
       <div className="flex items-start justify-between gap-3">
-        <p className="text-xs text-muted">{dateFormat.format(new Date(order.paidAt))}</p>
+        <p className="text-xs text-muted">
+          {dateFormat.format(new Date(order.paidAt))}
+          {earlier && <span className="ml-2 font-semibold text-ink">{EARLIER_ORDER_LABEL}</span>}
+        </p>
         <span className="inline-flex items-center gap-1 text-xs font-bold text-success">
           <Check size={13} aria-hidden="true" /> Paid
         </span>
@@ -191,7 +199,7 @@ function OrderCard({ order }: { order: OrderSummary }) {
         <div>
           <p className="font-heading text-xl font-bold tabular-nums text-ink">{formatPaise(order.totalPaise)}</p>
           <p className="text-sm text-muted">
-            {order.itemCount} {order.itemCount === 1 ? "item" : "items"}
+            {pluralize(order.itemCount, "item")}
           </p>
         </div>
         <div className="flex items-center gap-2">

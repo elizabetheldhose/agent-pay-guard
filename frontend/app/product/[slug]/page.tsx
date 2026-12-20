@@ -39,7 +39,7 @@ export default async function ProductPage({
     : 0;
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-md px-4 pb-48 pt-5 sm:px-5">
+    <main className="mx-auto min-h-screen w-full max-w-md px-4 pb-[calc(13rem+env(safe-area-inset-bottom))] pt-5 sm:px-5">
       <header className="flex items-center justify-between gap-3">
         <BackLink
           href={`/category/${product.category.slug}`}
