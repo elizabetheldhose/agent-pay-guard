@@ -452,6 +452,27 @@ public class AssistantRepository {
                 (rs, n) -> rs.getString("payload_json")).stream().findFirst();
     }
 
+    /**
+     * The product names in the attempt's stored (signed, immutable) snapshot, by seller name. Read from the
+     * server's own rows for this user's attempt only; nothing here comes from the client.
+     */
+    public Map<String, List<String>> snapshotProductsBySeller(UUID attemptId, long userId) {
+        Map<String, List<String>> out = new java.util.LinkedHashMap<>();
+        jdbc.query("""
+                        SELECT s.name AS seller_name, l.product_name
+                        FROM payment_attempt pa
+                        JOIN cart_snapshot_line l ON l.snapshot_id = pa.snapshot_id
+                        JOIN seller s ON s.id = l.seller_id
+                        WHERE pa.id = :id AND pa.user_id = :userId
+                        ORDER BY l.product_id
+                        """, new MapSqlParameterSource("id", attemptId).addValue("userId", userId),
+                rs -> {
+                    out.computeIfAbsent(rs.getString("seller_name"), k -> new java.util.ArrayList<>())
+                            .add(rs.getString("product_name"));
+                });
+        return out;
+    }
+
     public Optional<AttemptState> attemptState(UUID attemptId, long userId) {
         return jdbc.query("""
                         SELECT id, state, execution_state, failed_check, reason, amount_paise FROM payment_attempt

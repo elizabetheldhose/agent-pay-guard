@@ -125,11 +125,12 @@ export function paymentStatus(state: PaymentState): PaymentStatus {
 export function approvalReasons(reasons: PaymentReason[] | undefined, fallbackReason?: string | null): string[] {
   const lines = (reasons ?? []).map((reason) => {
     const seller = reason.sellerName;
+    const forLines = reason.lines && reason.lines.length > 0 ? ` (${reason.lines.join(", ")})` : "";
     switch (reason.code) {
       case "SELLER_UNVERIFIED":
-        return seller ? `${seller} isn't verified` : "A seller in this cart isn't verified";
+        return seller ? `${seller} isn't verified${forLines}` : "A seller in this cart isn't verified";
       case "NEW_SELLER":
-        return seller ? `${seller} isn't in your allowed sellers` : "A seller in this cart isn't in your allowed sellers";
+        return seller ? `${seller} isn't in your allowed sellers${forLines}` : "A seller in this cart isn't in your allowed sellers";
       case "ASK_ABOVE":
         return "This payment is above the amount you chose to approve yourself";
       default:

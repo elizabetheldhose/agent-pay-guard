@@ -250,6 +250,7 @@ public class TaskLifecycle {
             return out;
         }
         JsonNode stored = parse(payload);
+        Map<String, List<String>> productsBySeller = repository.snapshotProductsBySeller(attemptId, userId);
         for (JsonNode check : stored.path("checks")) {
             if (!"NEEDS_USER".equals(check.path("result").asText())) {
                 continue;
@@ -272,19 +273,21 @@ public class TaskLifecycle {
             }
             if (sellers != null && sellers.isArray() && !sellers.isEmpty()) {
                 for (JsonNode seller : sellers) {
-                    out.add(reasonItem(code, seller.asText()));
+                    out.add(reasonItem(code, seller.asText(), productsBySeller.get(seller.asText())));
                 }
             } else {
-                out.add(reasonItem(code, null));
+                out.add(reasonItem(code, null, null));
             }
         }
         return out;
     }
 
-    private static Map<String, Object> reasonItem(String code, String sellerName) {
+    /** lines: the cart lines (product names) from this seller, from the stored snapshot; empty when not about a seller. */
+    private static Map<String, Object> reasonItem(String code, String sellerName, List<String> lines) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("code", code);
         item.put("sellerName", sellerName);
+        item.put("lines", lines == null ? List.of() : lines);
         return item;
     }
 

@@ -47,6 +47,8 @@ export type PaymentReasonCode = "SELLER_UNVERIFIED" | "NEW_SELLER" | "ASK_ABOVE"
 export interface PaymentReason {
   code: PaymentReasonCode;
   sellerName: string | null;
+  /** The cart lines (product names) this seller reason is about, from the server's stored snapshot. */
+  lines?: string[];
 }
 
 /** The attempt's stored payment state, read live by the server (also what a PAYMENT event carries). */
