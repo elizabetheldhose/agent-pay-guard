@@ -15,6 +15,7 @@ import {
   toE164,
   writePendingSignIn,
 } from "@/lib/auth";
+import { pluralize } from "@/lib/plural";
 
 export function PhoneForm() {
   const router = useRouter();
@@ -100,8 +101,7 @@ export function PhoneForm() {
         <p className="mt-6 flex gap-3 rounded-2xl bg-lime-tint p-4 text-sm leading-6 text-ink">
           <ShoppingBag size={20} className="mt-0.5 shrink-0 text-success" aria-hidden="true" />
           <span>
-            <strong className="text-success">Your cart comes with you.</strong> The {guestItems}{" "}
-            {guestItems === 1 ? "item" : "items"} you added as a guest move to your account after
+            <strong className="text-success">Your cart comes with you.</strong> The {pluralize(guestItems, "item")} you added as a guest move to your account after
             you sign in.
           </span>
         </p>

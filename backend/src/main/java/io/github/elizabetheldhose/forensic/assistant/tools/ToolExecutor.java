@@ -1,6 +1,7 @@
 package io.github.elizabetheldhose.forensic.assistant.tools;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.github.elizabetheldhose.forensic.assistant.Plural;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -137,7 +138,7 @@ public class ToolExecutor {
             result.put("note", outOfScope + " usual item(s) are outside the categories allowed for this task.");
         }
         step(ctx, ToolSchemas.GET_USUAL_ITEMS, "ok", "INFO", "Read your past orders",
-                "Found " + items.size() + " items you buy regularly.");
+                "Found " + Plural.count(items.size(), "item") + " you buy regularly.");
         return Outcome.keepGoing(result.toString());
     }
 
@@ -151,7 +152,7 @@ public class ToolExecutor {
         // The step is recorded before the results are read, so a warning raised while reading a listing
         // (productJson) comes after the search that found it.
         step(ctx, ToolSchemas.SEARCH_PRODUCTS, "ok", "INFO", "Searched for “" + query + "”",
-                "Found " + found.size() + " products.");
+                "Found " + Plural.count(found.size(), "product") + ".");
         ArrayNode items = json.createArrayNode();
         for (ProductView product : found) {
             items.add(productJson(ctx, product, false));
@@ -187,7 +188,7 @@ public class ToolExecutor {
         }
         result.put("item_total_paise", cart.bill().itemTotalPaise());
         result.put("to_pay_paise", cart.bill().toPayPaise());
-        step(ctx, ToolSchemas.GET_CART, "ok", "INFO", "Checked the cart", cart.itemCount() + " items.");
+        step(ctx, ToolSchemas.GET_CART, "ok", "INFO", "Checked the cart", Plural.count(cart.itemCount(), "item") + ".");
         return Outcome.keepGoing(result.toString());
     }
 

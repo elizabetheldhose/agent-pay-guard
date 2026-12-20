@@ -19,6 +19,7 @@ import { loginHref } from "@/lib/auth";
 import { QuantityStepper } from "@/components/cart/quantity-stepper";
 import { formatPaise } from "@/lib/api";
 import type { Cart, CartLine } from "@/lib/cart";
+import { pluralize } from "@/lib/plural";
 
 export function CartView() {
   const { cart, status, reload } = useCart();
@@ -37,7 +38,7 @@ export function CartView() {
           <h1 className="font-heading text-xl font-bold text-ink">Your cart</h1>
           {cart && cart.itemCount > 0 && (
             <p className="text-xs font-medium text-muted">
-              {cart.itemCount} {cart.itemCount === 1 ? "item" : "items"}
+              {pluralize(cart.itemCount, "item")}
             </p>
           )}
         </div>

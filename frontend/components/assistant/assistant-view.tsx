@@ -29,6 +29,7 @@ import { useDemo } from "@/components/demo/demo-provider";
 import { recoverActiveTask, restoreTask } from "@/lib/assistant-restore";
 import { approvalReasons, paymentStatus, type PaymentStatus } from "@/lib/payment-status";
 import { approveAttempt, declineAttempt, TrustRequestError } from "@/lib/trust";
+import { pluralize } from "@/lib/plural";
 
 // Matches docs/designs/AI assistant@2x.png: dark header with the remaining budget, the user's
 // message, a "What I did" timeline, warning cards, an inline "Needs your OK" card and a composer.
@@ -495,7 +496,7 @@ export function AssistantView() {
         {taskId && (
           <section aria-labelledby="steps-heading" className="rounded-[28px] bg-white p-5">
             <h2 id="steps-heading" className="text-sm font-semibold text-muted">
-              What I did · {steps.length} {steps.length === 1 ? "step" : "steps"}
+              What I did · {pluralize(steps.length, "step")}
               {state === "RUNNING" && <span className="ml-2 text-success">working…</span>}
             </h2>
             <ol aria-live="polite" className="mt-3 space-y-4">

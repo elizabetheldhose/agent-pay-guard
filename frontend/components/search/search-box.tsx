@@ -22,6 +22,7 @@ import {
   searchPageUrl,
   shortcutHint,
 } from "@/lib/search";
+import { pluralize } from "@/lib/plural";
 
 type Status = "idle" | "loading" | "ready" | "error";
 
@@ -206,7 +207,7 @@ export function SearchBox({
       announcement =
         items.length === 0
           ? "No matches"
-          : `${items.length} ${items.length === 1 ? "suggestion" : "suggestions"}`;
+          : pluralize(items.length, "suggestion");
     }
   }
 

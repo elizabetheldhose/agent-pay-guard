@@ -12,6 +12,7 @@ import {
   MIN_QUERY_LENGTH,
   searchPageUrl,
 } from "@/lib/search";
+import { pluralize } from "@/lib/plural";
 
 const PAGE_SIZE = 20;
 
@@ -110,8 +111,7 @@ async function Results({ query, page }: { query: string; page: number }) {
   return (
     <>
       <p className="mt-5 text-sm text-muted">
-        {result.totalElements}{" "}
-        {result.totalElements === 1 ? "result" : "results"} for “{query}”
+        {pluralize(result.totalElements, "result")} for “{query}”
       </p>
       <section
         aria-label={`Results for ${query}`}

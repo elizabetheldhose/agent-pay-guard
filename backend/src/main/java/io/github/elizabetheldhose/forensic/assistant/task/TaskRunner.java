@@ -1,5 +1,6 @@
 package io.github.elizabetheldhose.forensic.assistant.task;
 
+import io.github.elizabetheldhose.forensic.assistant.Plural;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -165,8 +166,8 @@ public class TaskRunner {
             messages.add(Message.assistant(response.text(), response.toolCalls()));
             for (ToolCall call : response.toolCalls()) {
                 if (!repository.tryCountToolCall(taskId, properties.maxToolCalls())) {
-                    lifecycle.end(taskId, "FAILED", "I used more than " + properties.maxToolCalls()
-                            + " steps, so I stopped");
+                    lifecycle.end(taskId, "FAILED", "I used more than " + Plural.count(properties.maxToolCalls(), "step")
+                            + ", so I stopped");
                     return;
                 }
                 Outcome outcome = tools.execute(ctx, call);

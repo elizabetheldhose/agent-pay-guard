@@ -23,6 +23,7 @@ import {
   writePendingSignIn,
   type PendingSignIn,
 } from "@/lib/auth";
+import { pluralize } from "@/lib/plural";
 
 const GENERIC_ERROR = "That code didn’t work. Check it and try again, or request a new one.";
 
@@ -111,7 +112,7 @@ function VerifyCode({
           const left = failure.attemptsRemaining;
           setError(
             left !== undefined
-              ? `${GENERIC_ERROR} ${left} ${left === 1 ? "try" : "tries"} left.`
+              ? `${GENERIC_ERROR} ${pluralize(left, "try", "tries")} left.`
               : GENERIC_ERROR,
           );
         } else if (failure instanceof AuthRequestError && failure.status === 0) {

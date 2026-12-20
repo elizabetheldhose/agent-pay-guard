@@ -19,6 +19,7 @@ import {
   type OrderFilter,
   type OrderSummary,
 } from "@/lib/orders";
+import { pluralize } from "@/lib/plural";
 
 const dateFormat = new Intl.DateTimeFormat("en-IN", {
   day: "numeric",
@@ -198,7 +199,7 @@ function OrderCard({ order, earlier }: { order: OrderSummary; earlier: boolean }
         <div>
           <p className="font-heading text-xl font-bold tabular-nums text-ink">{formatPaise(order.totalPaise)}</p>
           <p className="text-sm text-muted">
-            {order.itemCount} {order.itemCount === 1 ? "item" : "items"}
+            {pluralize(order.itemCount, "item")}
           </p>
         </div>
         <div className="flex items-center gap-2">

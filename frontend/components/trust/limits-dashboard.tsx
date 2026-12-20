@@ -30,6 +30,7 @@ import {
   type Payment,
   type PendingAttempt,
 } from "@/lib/trust";
+import { pluralize } from "@/lib/plural";
 
 const card = "rounded-[28px] border border-line bg-white p-6";
 const eyebrow = "flex items-center gap-2 text-xs font-bold uppercase tracking-[0.13em] text-success";
@@ -587,7 +588,7 @@ function LedgerSection({ entries, verification }: { entries: LedgerEntry[]; veri
         )}
       </div>
       <p className="mt-2 text-sm text-muted">
-        {verification.entries} tamper-evident {verification.entries === 1 ? "entry" : "entries"}, each linked to the one
+        {pluralize(verification.entries, "tamper-evident entry", "tamper-evident entries")}, each linked to the one
         before by its hash.
       </p>
       {entries.length > 0 && (
@@ -595,10 +596,14 @@ function LedgerSection({ entries, verification }: { entries: LedgerEntry[]; veri
           {entries.map((entry) => (
             <li key={entry.seq} className="flex items-baseline justify-between gap-3">
               <span className="text-ink">
-                <span className="tabular-nums text-muted">#{entry.seq}</span> {ledgerLabel(entry.type)}
-                {(entry.type === "ATTEMPT_DECIDED" || entry.type === "ATTEMPT_APPROVAL_REFUSED") && (
-                  <DecisionTag payloadJson={entry.payloadJson} />
-                )}
+                <span className="tabular-nums text-muted">#{entry.seq}</span>{" "}
+                {entry.type === "ATTEMPT_DECIDED" && decisionOf(entry.payloadJson).state === "NEEDS_USER"
+                  ? "Payment needs your approval"
+                  : ledgerLabel(entry.type)}
+                {(entry.type === "ATTEMPT_DECIDED" || entry.type === "ATTEMPT_APPROVAL_REFUSED") &&
+                  !(entry.type === "ATTEMPT_DECIDED" && decisionOf(entry.payloadJson).state === "NEEDS_USER") && (
+                    <DecisionTag payloadJson={entry.payloadJson} />
+                  )}
               </span>
               <span className="shrink-0 text-xs text-muted">{timeFormat.format(new Date(entry.createdAt))}</span>
             </li>
@@ -609,16 +614,18 @@ function LedgerSection({ entries, verification }: { entries: LedgerEntry[]; veri
   );
 }
 
-function DecisionTag({ payloadJson }: { payloadJson: string }) {
-  let state = "";
-  let failed: string | null = null;
+function decisionOf(payloadJson: string): { state: string; failed: string | null } {
   try {
     const payload = JSON.parse(payloadJson) as { state?: string; failedCheck?: string | null };
-    state = payload.state ?? "";
-    failed = payload.failedCheck ?? null;
+    return { state: payload.state ?? "", failed: payload.failedCheck ?? null };
   } catch {
-    return null;
+    return { state: "", failed: null };
   }
-  const label = state === "APPROVED" ? "approved" : state === "NEEDS_USER" ? "asked you" : `rejected (${failed})`;
+}
+
+function DecisionTag({ payloadJson }: { payloadJson: string }) {
+  const { state, failed } = decisionOf(payloadJson);
+  if (state === "") return null;
+  const label = state === "APPROVED" ? "approved" : state === "NEEDS_USER" ? "needs your approval" : `rejected (${failed})`;
   return <span className="text-muted">: {label}</span>;
 }
