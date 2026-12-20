@@ -207,4 +207,4 @@ The short list; the full list is in [docs/known-issues.md](docs/known-issues.md)
 
 ---
 
-Built by Elizabeth Eldhose · [GitHub](https://github.com/elizabetheldhose)
+Built by Elizabeth Eldhose · [LinkedIn](https://www.linkedin.com/in/elizabeth-eldhose/) · [GitHub](https://github.com/elizabetheldhose)
