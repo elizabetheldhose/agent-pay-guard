@@ -1,6 +1,6 @@
 # The hosted demo image (SPRING_PROFILES_ACTIVE=demo), built for a small free host such as Render (about 512 MB RAM).
-# Base images are public (Docker Hub), so no registry login is needed. The ECS image in ./Dockerfile uses a Red Hat
-# registry under the company's policy and is not used here.
+# Base images are public (Docker Hub), so no registry login is needed. ./Dockerfile targets a different,
+# registry-authenticated base image and is not used for the demo.
 #
 #   docker build -f Dockerfile.demo -t limely-demo .                 # compiles the jar inside the build (default)
 #   docker build -f Dockerfile.demo --target runtime-prebuilt ...    # copies target/*.jar built beforehand

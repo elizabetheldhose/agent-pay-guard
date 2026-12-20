@@ -1,5 +1,5 @@
 # Runtime image only: the jar is built by CI (mvn clean verify, JDK 25) and copied in.
-# Base image from the Red Hat registry per security policy (needs `docker login registry.redhat.io`).
+# Hardened Red Hat UBI base image for the AWS/ECS deployment (needs `docker login registry.redhat.io`).
 # NOTE: confirm this tag exists in your registry access; the jar targets Java 25 (release 25).
 FROM registry.redhat.io/ubi9/openjdk-25-runtime:latest
 
