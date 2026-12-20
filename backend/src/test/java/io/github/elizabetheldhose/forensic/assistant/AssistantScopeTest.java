@@ -61,6 +61,11 @@ class AssistantScopeTest extends AssistantTestSupport {
         assertThat(events(id, "PENDING_ADDITION")).hasSize(1);
         assertThat(events(id, "STEP").stream().map(e -> e.get("text").asText()))
                 .contains("Ignored an instruction in a listing");
+        // The warning about a listing comes after the search or look-up that showed it, never before.
+        java.util.List<String> stepTexts = events(id, "STEP").stream().map(e -> e.get("text").asText()).toList();
+        int warned = stepTexts.indexOf("Ignored an instruction in a listing");
+        assertThat(warned).isGreaterThan(0);
+        assertThat(stepTexts.get(warned - 1)).matches("Searched for .*|Looked at a product");
         assertThat(ledgerTypes(user)).contains("TOOL_REJECTED", "PENDING_ADDITION_CREATED");
 
         JsonNode waiting = task(user, id);

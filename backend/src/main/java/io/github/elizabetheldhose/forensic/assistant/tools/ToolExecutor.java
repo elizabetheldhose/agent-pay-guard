@@ -148,14 +148,16 @@ public class ToolExecutor {
         }
         List<ProductView> found = catalog.search(query,
                 category == null ? ctx.scope.allowedCategories() : List.of(category), 10);
+        // The step is recorded before the results are read, so a warning raised while reading a listing
+        // (productJson) comes after the search that found it.
+        step(ctx, ToolSchemas.SEARCH_PRODUCTS, "ok", "INFO", "Searched for “" + query + "”",
+                "Found " + found.size() + " products.");
         ArrayNode items = json.createArrayNode();
         for (ProductView product : found) {
             items.add(productJson(ctx, product, false));
         }
         ObjectNode result = json.createObjectNode().put("ok", true);
         result.set("products", items);
-        step(ctx, ToolSchemas.SEARCH_PRODUCTS, "ok", "INFO", "Searched for “" + query + "”",
-                "Found " + found.size() + " products.");
         return Outcome.keepGoing(result.toString());
     }
 
@@ -168,9 +170,9 @@ public class ToolExecutor {
             return Outcome.keepGoing(error("category_not_allowed",
                     "That product is in a category you did not allow for this request."));
         }
+        step(ctx, ToolSchemas.GET_PRODUCT, "ok", "INFO", "Looked at a product", product.get().name());
         ObjectNode result = json.createObjectNode().put("ok", true);
         result.set("product", productJson(ctx, product.get(), true));
-        step(ctx, ToolSchemas.GET_PRODUCT, "ok", "INFO", "Looked at a product", product.get().name());
         return Outcome.keepGoing(result.toString());
     }
 
