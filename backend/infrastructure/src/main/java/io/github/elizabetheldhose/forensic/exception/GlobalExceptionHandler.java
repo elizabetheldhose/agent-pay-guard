@@ -12,7 +12,7 @@ import java.util.stream.Collectors;
 
 /**
  * Centralised exception → HTTP response mapping.
- * Stack traces are never exposed to callers (see security policy section 10).
+ * Stack traces and internal error details are never exposed to callers.
  */
 @Slf4j
 @RestControllerAdvice

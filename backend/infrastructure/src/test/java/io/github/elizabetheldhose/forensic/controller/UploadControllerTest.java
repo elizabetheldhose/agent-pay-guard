@@ -274,7 +274,7 @@ class UploadControllerTest {
                             .content(objectMapper.writeValueAsString(validRequest())))
                     .andExpect(status().isBadGateway())
                     .andExpect(jsonPath("$.status").value(502))
-                    // Error body must NOT expose internal details (security policy §10)
+                    // Error body must NOT expose internal details
                     .andExpect(jsonPath("$.message").value(not(containsString("AWS down"))));
         }
 

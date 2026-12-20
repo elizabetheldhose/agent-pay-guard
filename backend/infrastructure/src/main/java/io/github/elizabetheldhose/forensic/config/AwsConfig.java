@@ -18,7 +18,7 @@ import software.amazon.awssdk.services.sqs.SqsClient;
  *
  * <p>Credentials are resolved automatically via the {@link DefaultCredentialsProvider}
  * chain (env vars → system props → IAM role → ~/.aws/credentials).
- * No credentials are hard-coded here — see security policy section 4.</p>
+ * No credentials are hard-coded; the default AWS credential chain (SSO profile) is used.</p>
  */
 @Configuration
 public class AwsConfig {

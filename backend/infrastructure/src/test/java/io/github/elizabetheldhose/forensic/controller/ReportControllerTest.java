@@ -267,7 +267,7 @@ class ReportControllerTest {
             mockMvc.perform(asyncDispatch(asyncResult))
                     .andExpect(status().isBadGateway())
                     .andExpect(jsonPath("$.status").value(502))
-                    // Internal error detail must not leak to the caller (security policy §10)
+                    // Internal error detail must not leak to the caller
                     .andExpect(jsonPath("$.message")
                             .value(not(containsString("OpenSearch unreachable"))));
         }
