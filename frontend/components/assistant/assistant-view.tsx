@@ -716,10 +716,9 @@ export function AssistantView() {
           className="fixed inset-x-0 bottom-0 z-10 mx-auto w-full max-w-md border-t border-line bg-white px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
         >
           <p className="text-sm leading-5 text-muted">
-            Demo runs prepared scenarios. Watch the video to see it with a real AI model.
-            {demoConfig?.videoUrl && (
+            {demoConfig?.videoUrl ? (
               <>
-                {" "}
+                Demo runs prepared scenarios. Watch the video to see it with a real AI model.{" "}
                 <a
                   href={demoConfig.videoUrl}
                   target="_blank"
@@ -729,6 +728,8 @@ export function AssistantView() {
                   Watch the video
                 </a>
               </>
+            ) : (
+              "Demo runs prepared scenarios. A recorded run with a real AI model is coming soon."
             )}
           </p>
         </form>

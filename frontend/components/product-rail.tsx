@@ -175,7 +175,7 @@ export function ProductRail({
 
       {showTabs && (
         <div
-          className="mt-3 flex gap-2 overflow-x-auto pb-1"
+          className="relative mt-3 flex gap-2 overflow-x-auto pb-1"
           role="tablist"
           aria-label="Product suggestions"
         >
@@ -210,7 +210,7 @@ export function ProductRail({
       >
         {slot.state === "ready" ? (
           slot.products.length ? (
-            <div className="flex gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="relative flex gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {slot.products.map((product) => (
                 <ProductCard key={product.id} product={product} />
               ))}
@@ -235,7 +235,7 @@ export function ProductRail({
             </button>
           </div>
         ) : (
-          <div role="status" className="flex gap-3 overflow-hidden pb-2">
+          <div role="status" className="relative flex gap-3 overflow-hidden pb-2">
             <span className="sr-only">Loading products…</span>
             {[0, 1, 2].map((index) => (
               <div

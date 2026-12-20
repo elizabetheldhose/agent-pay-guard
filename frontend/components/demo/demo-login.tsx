@@ -9,10 +9,10 @@ import { useCart } from "@/components/cart/cart-provider";
 import { AuthRequestError, safeNext } from "@/lib/auth";
 import { startDemo } from "@/lib/demo";
 
-/** The only way in on the hosted demo: no phone number, no code. */
+/** The only way in on the hosted demo: no phone number, no code. Lands on the assistant unless sent from elsewhere. */
 export function DemoLogin() {
   const router = useRouter();
-  const next = safeNext(useSearchParams().get("next"));
+  const next = safeNext(useSearchParams().get("next"), "/assistant");
   const { setUser } = useAuth();
   const { reload: reloadCart } = useCart();
   const [error, setError] = useState<string | null>(null);

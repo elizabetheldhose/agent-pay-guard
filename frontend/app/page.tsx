@@ -4,8 +4,8 @@ import {
   MapPin,
   ShoppingBasket,
   Sparkles,
-  UserRound,
 } from "lucide-react";
+import { AccountLink } from "@/components/auth/account-link";
 import { AssistantFab } from "@/components/assistant-fab";
 import { CartBar } from "@/components/cart/cart-bar";
 import { CategoryImage } from "@/components/category-image";
@@ -36,13 +36,7 @@ export default async function HomePage() {
           >
             Limely<span className="text-success">.</span>
           </Link>
-          <button
-            type="button"
-            aria-label="Account"
-            className="flex size-11 items-center justify-center rounded-full border border-line bg-white text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-          >
-            <UserRound size={20} aria-hidden="true" />
-          </button>
+          <AccountLink />
         </div>
 
         <div className="mt-3 flex items-center justify-between gap-3">

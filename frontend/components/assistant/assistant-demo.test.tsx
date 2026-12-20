@@ -78,21 +78,24 @@ describe("the assistant on the hosted demo", () => {
     expect(screen.queryByLabelText("Ask the assistant")).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
-    expect(
-      screen.getByText(/Demo runs prepared scenarios\. Watch the video to see it with a real AI model\./),
-    ).toBeTruthy();
+    expect(screen.getByText(/Demo runs prepared scenarios\./)).toBeTruthy();
   });
 
   it("hides the video link when no video is configured and shows it when one is", async () => {
     renderAssistant({ demo: true, videoUrl: null });
     await screen.findByRole("button", { name: /Restock my usual groceries/ });
     expect(screen.queryByRole("link", { name: "Watch the video" })).toBeNull();
+    expect(screen.queryByText(/Watch the video/)).toBeNull();
+    expect(
+      screen.getByText("Demo runs prepared scenarios. A recorded run with a real AI model is coming soon."),
+    ).toBeTruthy();
 
     cleanup();
     renderAssistant({ demo: true, videoUrl: "https://video.example/demo" });
     const link = await screen.findByRole("link", { name: "Watch the video" });
     expect(link.getAttribute("href")).toBe("https://video.example/demo");
     expect(link.getAttribute("rel")).toContain("noopener");
+    expect(screen.queryByText(/coming soon/)).toBeNull();
   });
 
   it("starts the scenario the button names, by id, and never sends free text", async () => {

@@ -5,13 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DemoProvider } from "@/components/demo/demo-provider";
 import { LoginGate } from "@/components/demo/login-gate";
 
+let nextParam = "next=%2Fassistant";
 const replace = vi.fn();
 const setUser = vi.fn();
 const reloadCart = vi.fn(async () => {});
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace, push: vi.fn() }),
-  useSearchParams: () => new URLSearchParams("next=%2Fassistant"),
+  useSearchParams: () => new URLSearchParams(nextParam),
 }));
 vi.mock("@/components/auth/auth-provider", () => ({ useAuth: () => ({ setUser }) }));
 vi.mock("@/components/cart/cart-provider", () => ({
@@ -29,6 +30,7 @@ beforeEach(() => {
   replies = {};
   asked = [];
   replace.mockClear();
+  nextParam = "next=%2Fassistant";
   setUser.mockClear();
   vi.stubGlobal(
     "fetch",
@@ -78,6 +80,29 @@ describe("login page on the hosted demo", () => {
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/assistant"));
     expect(setUser).toHaveBeenCalledWith(user);
     expect(reloadCart).toHaveBeenCalled();
+  });
+
+  it("lands on the assistant when nothing says where the visitor was headed", async () => {
+    nextParam = "";
+    const user = { id: 7, phoneMasked: null, name: "Demo shopper", email: null, addresses: [] };
+    replies["GET /api/demo/config"] = { status: 200, body: { demo: true, videoUrl: null } };
+    replies["POST /api/demo/start"] = { status: 201, body: user };
+    renderGate();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Try the demo" }));
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/assistant"));
+  });
+
+  it("still goes where the visitor was headed when they were sent to sign in", async () => {
+    nextParam = "next=%2Fcart";
+    replies["GET /api/demo/config"] = { status: 200, body: { demo: true, videoUrl: null } };
+    replies["POST /api/demo/start"] = { status: 201, body: { id: 7, phoneMasked: null, name: "D", email: null, addresses: [] } };
+    renderGate();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Try the demo" }));
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/cart"));
   });
 
   it("shows the server's plain message when the limit is reached, and lets the visitor retry", async () => {
