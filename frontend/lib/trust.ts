@@ -226,7 +226,22 @@ export const LEDGER_LABELS: Record<string, string> = {
   PAYMENT_MANUAL_RESOLVED: "Payment review settled",
   PAYMENT_CART_CLEARED: "Paid items taken out of your cart",
   PAYMENT_CANCELLED: "Payment cancelled, budget returned",
+  TASK_STARTED: "Assistant task started",
+  TASK_FINISHED: "Assistant task finished",
+  TOOL_REJECTED: "Assistant skipped a step it wasn’t allowed to do",
+  ASSISTANT_LIMIT_REACHED: "Assistant stopped at a safety limit",
+  PENDING_ADDITION_CREATED: "Waiting for your OK on an extra item",
+  PENDING_ADDITION_APPROVED: "You approved the extra item",
+  PENDING_ADDITION_DECLINED: "You declined the extra item",
 };
+
+/** Plain wording for a ledger event type; an unknown type shows as readable words, never the raw code. */
+export function ledgerLabel(type: string): string {
+  const known = LEDGER_LABELS[type];
+  if (known) return known;
+  const words = type.toLowerCase().replace(/_+/g, " ").trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Activity";
+}
 
 /** Payments the backend is still working on; the Limits page keeps refreshing while any exist. */
 export const ACTIVE_PAYMENT_STATES: ReadonlySet<ExecutionState> = new Set<ExecutionState>([

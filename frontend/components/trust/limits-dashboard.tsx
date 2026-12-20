@@ -12,7 +12,7 @@ import {
   ACTIVE_PAYMENT_STATES,
   approveAttempt,
   declineAttempt,
-  LEDGER_LABELS,
+  ledgerLabel,
   listAgents,
   listLedger,
   listMandates,
@@ -595,7 +595,7 @@ function LedgerSection({ entries, verification }: { entries: LedgerEntry[]; veri
           {entries.map((entry) => (
             <li key={entry.seq} className="flex items-baseline justify-between gap-3">
               <span className="text-ink">
-                <span className="tabular-nums text-muted">#{entry.seq}</span> {LEDGER_LABELS[entry.type] ?? entry.type}
+                <span className="tabular-nums text-muted">#{entry.seq}</span> {ledgerLabel(entry.type)}
                 {(entry.type === "ATTEMPT_DECIDED" || entry.type === "ATTEMPT_APPROVAL_REFUSED") && (
                   <DecisionTag payloadJson={entry.payloadJson} />
                 )}

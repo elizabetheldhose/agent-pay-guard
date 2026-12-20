@@ -11,7 +11,7 @@ import { ProductImage } from "@/components/product-image";
 import { formatPaise } from "@/lib/api";
 import { DEMO_ADDRESS } from "@/lib/checkout";
 import { getOrder, productImageForSlug, type OrderDetail } from "@/lib/orders";
-import { LEDGER_LABELS, verifyLedger, type LedgerVerification } from "@/lib/trust";
+import { ledgerLabel, verifyLedger, type LedgerVerification } from "@/lib/trust";
 
 const dateTimeFormat = new Intl.DateTimeFormat("en-IN", {
   day: "numeric",
@@ -242,7 +242,7 @@ function AuditTrail({ order }: { order: OrderDetail }) {
       <ol className="mt-3 space-y-3 border-l-2 border-line pl-4">
         {order.ledger.map((entry) => (
           <li key={entry.seq} className="text-sm">
-            <p className="font-semibold text-ink">{LEDGER_LABELS[entry.type] ?? entry.type}</p>
+            <p className="font-semibold text-ink">{ledgerLabel(entry.type)}</p>
             <p className="text-xs text-muted">
               <time dateTime={entry.createdAt}>{stepTimeFormat.format(new Date(entry.createdAt))}</time> · #{entry.seq} ·{" "}
               <span title="Start of this entry’s hash" className="font-mono">
