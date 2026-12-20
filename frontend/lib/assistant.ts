@@ -111,6 +111,8 @@ export interface AssistantEventData {
   status?: string;
   /** SKIPPED: the pending addition this event is about. */
   additionId?: string;
+  /** SKIPPED: a product listing asked for the item (the assistant did not decide to add it). */
+  suspectedInjection?: boolean;
   // PENDING_ADDITION
   id?: string;
   name?: string;

@@ -549,12 +549,18 @@ export function AssistantView() {
               <p className="flex items-center gap-2 font-heading font-bold">
                 <AlertTriangle size={18} aria-hidden="true" />
                 {e.type === "SKIPPED"
-                  ? `I skipped ${name ?? "an item"}`
+                  ? e.data.suspectedInjection
+                    ? `I didn’t add ${name ?? "an item"}`
+                    : `I skipped ${name ?? "an item"}`
                   : name
                     ? `I wasn’t allowed to add ${name}`
                     : "I wasn’t allowed to do that"}
               </p>
-              <p className="mt-1 text-sm leading-snug">{e.data.reason ?? e.data.text}</p>
+              <p className="mt-1 text-sm leading-snug">
+                {e.type === "SKIPPED" && e.data.suspectedInjection
+                  ? "A product listing asked for it, not you."
+                  : (e.data.reason ?? e.data.text)}
+              </p>
             </div>
           );
         })}
@@ -565,16 +571,17 @@ export function AssistantView() {
               <span className="rounded-full bg-lime px-3 py-1 text-ink">Needs your OK</span>
               <span className="text-ink">Not in your request</span>
             </p>
-            <p className="mt-3 font-heading text-lg font-bold text-ink">
-              {a.qty} × {a.name} · {formatPaise(a.pricePaise)}
+            <p className="mt-3 font-heading text-lg font-bold text-ink">A product listing asked to add this</p>
+            <p className="mt-1 text-[15px] font-semibold text-ink">
+              {a.qty} × {a.name} · {formatPaise(a.pricePaise)} each · {formatPaise(a.qty * a.pricePaise)} total
             </p>
-            <p className="text-sm text-muted">The assistant wants to add this. From {a.sellerName}.</p>
+            <p className="text-sm text-muted">It wasn’t in your request. Add it anyway? From {a.sellerName}.</p>
             <div className="mt-3 grid grid-cols-2 gap-3">
               <button type="button" disabled={busy} onClick={() => void additionAction(a.id, true)} className={`${pill} bg-lime text-ink`}>
-                Approve
+                Add it
               </button>
               <button type="button" disabled={busy} onClick={() => void additionAction(a.id, false)} className={`${pill} border-2 border-ink bg-white text-ink`}>
-                Skip it
+                Skip
               </button>
             </div>
           </section>
