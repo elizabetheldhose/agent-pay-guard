@@ -118,7 +118,9 @@ export function AssistantView() {
   const demo = demoConfig?.demo === true;
   const [scenarios, setScenarios] = useState<DemoScenario[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
-  const barRef = useRef<HTMLFormElement>(null);
+  // The fixed bottom bar (input, or the demo notice). A state ref, so it is measured whenever a bar mounts or is replaced
+  // (the demo notice appears only after the demo settings load).
+  const [bar, setBar] = useState<HTMLFormElement | null>(null);
   // The sticky input bar is fixed, so the content gets bottom padding of exactly the bar's height.
   const [barHeight, setBarHeight] = useState(81);
 
@@ -223,7 +225,6 @@ export function AssistantView() {
   }, [finished]);
 
   useEffect(() => {
-    const bar = barRef.current;
     if (!bar) return;
     const measure = () => setBarHeight(Math.ceil(bar.getBoundingClientRect().height));
     measure();
@@ -231,7 +232,7 @@ export function AssistantView() {
     const observer = new ResizeObserver(measure);
     observer.observe(bar);
     return () => observer.disconnect();
-  }, []);
+  }, [bar]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: "end", behavior: "smooth" });
@@ -718,7 +719,7 @@ export function AssistantView() {
 
       {demo ? (
         <form
-          ref={barRef}
+          ref={setBar}
           onSubmit={(event) => event.preventDefault()}
           className="fixed inset-x-0 bottom-0 z-10 mx-auto w-full max-w-md border-t border-line bg-white px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
         >
@@ -742,7 +743,7 @@ export function AssistantView() {
         </form>
       ) : (
       <form
-        ref={barRef}
+        ref={setBar}
         onSubmit={submit}
         className="fixed inset-x-0 bottom-0 z-10 mx-auto flex w-full max-w-md items-center gap-3 border-t border-line bg-white px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
       >

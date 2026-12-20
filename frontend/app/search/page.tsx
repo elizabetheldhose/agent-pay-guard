@@ -17,7 +17,7 @@ const PAGE_SIZE = 20;
 
 export default function SearchPage(props: PageProps<"/search">) {
   return (
-    <main className="mx-auto min-h-screen w-full max-w-md px-4 pb-44 pt-5 sm:px-5">
+    <main className="mx-auto min-h-screen w-full max-w-md px-4 pb-[calc(13rem+env(safe-area-inset-bottom))] pt-5 sm:px-5">
       {/* searchParams is runtime data, so everything that reads it streams in behind the Suspense. */}
       <Suspense
         fallback={

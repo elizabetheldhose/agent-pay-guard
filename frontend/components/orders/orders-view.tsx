@@ -76,7 +76,7 @@ export function OrdersView() {
   }, [state, filter]);
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 px-5 pb-28 pt-6">
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 px-5 pb-[calc(8rem+env(safe-area-inset-bottom))] pt-6">
       <Link
         href="/"
         className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-success focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-success"
