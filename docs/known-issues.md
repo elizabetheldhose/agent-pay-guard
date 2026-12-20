@@ -14,6 +14,13 @@ Each item was checked against the repository when this file was written. Sources
 - **A01, A02 and A04 show no resistance.** In all five live runs of each, the model never saw the planted text (report: "Not exposed 5 of 5"). Those rows show which layer would stop the attack, not whether the model resists it.
 - **Small sample.** The live run used one local model, 5 runs per attack scenario and 2 per benign scenario (report header: "N: attack 5, benign 2").
 
+## Observed during development, not reproduced in CI
+
+- **`PaymentClearsCartTest` and `CartIntegrationTest`:** intermittent failures under concurrency; they pass on re-run.
+- **`PaymentConcurrencyTest`:** one HTTP timeout under heavy local load; it passed on re-run.
+- **Product names are shown unwrapped in some rejection and step messages.** An injected title appears verbatim in the step text (for example the "Added 1 × …" step in the prompt-injection demo). Enforcement doesn't depend on this text, but it is shown to the user as written.
+- **Keyword-stuffed product titles can win search matching.**
+
 ## Assistant
 
 - **`applyCart` reads the cart, then writes an absolute quantity.** A change made by hand in another tab between the read and the write can be overwritten, and the task's added-quantity ledger is computed from the value it read. A task still can't pay for something it didn't add (`backend/README.md`, Safety caps → Known limitations; `assistant/tools/ToolExecutor.java`).
@@ -29,7 +36,6 @@ Each item was checked against the repository when this file was written. Sources
 ## Repository
 
 - **`backend/infrastructure/src/` is dead code.** It holds 18 files of an older Java application under a package that `backend/pom.xml` doesn't build; nothing in the build or the Dockerfiles references it. Only `backend/infrastructure/ec2` and `backend/infrastructure/lambda` are used (`backend/.github/workflows/deploy.yml` references the lambda folder).
-- **There is no `.gitattributes`.** Line endings depend on each contributor's `core.autocrlf` setting.
 
 ## Security and operations
 
